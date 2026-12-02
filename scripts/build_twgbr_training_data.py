@@ -19,6 +19,8 @@ Steps (resumable; the Colab notebook notebooks/twgbr_training_data.ipynb runs th
   plan        list recordings, exclusions and splits                          -> <output>/plan.json
   transcribe  Whisper large-v3-turbo word timestamps (GPU), stops at --max-minutes -> <output>/cache/<id>.json
   segment     align, cut, write clips, manifests and the data report         -> <output>/manifests, reports
+              (--no-clips: no WAV files on Drive; the manifest keeps each clip's SHA-256 and source times)
+  materialize cut the manifest's clips from the recordings into --target, check SHA-256  -> <target>/audio, manifests
 """
 import argparse
 import hashlib
@@ -363,18 +365,34 @@ def make_clips(chars, match, reference, text, positions, total_seconds, max_cer,
 
 # ---------------------------------------------------------------- segment
 
-def write_wav(path, samples):
+def wav_bytes(samples):
+    """A clip as a 16 kHz mono PCM16 WAV file (bytes); the same samples always give the same bytes and SHA-256."""
+    import io
     import numpy as np
     pcm = (np.clip(samples, -1.0, 1.0)*32767).astype('<i2').tobytes()
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as out:
+        out.setnchannels(1); out.setsampwidth(2); out.setframerate(RATE); out.writeframes(pcm)
+    return buffer.getvalue(), len(pcm)//2
+
+
+def write_bytes(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.tmp')
-    with wave.open(str(temporary), 'wb') as out:
-        out.setnchannels(1); out.setsampwidth(2); out.setframerate(RATE); out.writeframes(pcm)
+    temporary.write_bytes(data)
     os.replace(temporary, path)
-    return len(pcm)//2
 
 
-def segment_recording(row, archive_root, output, converter, decode=decode_audio, policy=POLICY):
+def write_wav(path, samples):
+    data, frames = wav_bytes(samples)
+    write_bytes(path, data)
+    return frames
+
+
+def segment_recording(row, archive_root, output, converter, decode=decode_audio, policy=POLICY, write_clips=True):
+    """write_clips=False keeps only the manifest rows (with each clip's WAV SHA-256 and its place in the source
+    recording); `materialize` cuts the same clips again where they are needed (a Colab disk), so the clips need not
+    take Google Drive space (about 14 GB for the whole set)."""
     cache_path = output/'cache'/f'{row["id"]}.json'
     cache = json.loads(cache_path.read_text(encoding='utf-8'))
     text = reference_text(archive_root, row)
@@ -395,16 +413,18 @@ def segment_recording(row, archive_root, output, converter, decode=decode_audio,
     folder = output/'audio'/row['id']
     keep = {f'{row["id"]}-{n:03d}.wav' for n in range(1, len(clips) + 1)}
     for stale in folder.glob('*.wav') if folder.is_dir() else []:  # clips of an earlier pipeline version
-        if stale.name not in keep:
+        if stale.name not in keep or not write_clips:
             stale.unlink()
     prefix, source = KINDS[row['kind']]
     rows = []
     for n, clip in enumerate(clips, 1):
         clip_id = f'{row["id"]}-{n:03d}'
         relative = f'audio/{row["id"]}/{clip_id}.wav'
-        frames = write_wav(output/relative, samples[int(clip['start']*RATE):int(clip['end']*RATE)])
+        data, frames = wav_bytes(samples[int(clip['start']*RATE):int(clip['end']*RATE)])
+        if write_clips:
+            write_bytes(output/relative, data)
         rows.append(dict(id=clip_id, audio_filepath=relative, text=clip['text'], duration=round(frames/RATE, 3),
-                         sha256=sha256_file(output/relative), split=row['split'], recording_id=row['id'], speaker_id=None,
+                         sha256=sha256_bytes(data), split=row['split'], recording_id=row['id'], speaker_id=None,
                          source=source, book=row['book'], book_name=row['book_name'],
                          **({'chapter': row['chapter']} if row['kind'] == 'bible' else {'message': row['message']}),
                          source_start=clip['start'], source_end=clip['end'], whisper_text=clip['whisper'],
@@ -428,11 +448,11 @@ def percentile(values, q):
     return values[min(len(values) - 1, int(q*len(values)))] if values else None
 
 
-def segment(plan_data, archive_root, output, converter, decode=decode_audio, policy=POLICY):
+def segment(plan_data, archive_root, output, converter, decode=decode_audio, policy=POLICY, write_clips=True):
     results = []
     for row in plan_data['recordings']:
         if (output/'cache'/f'{row["id"]}.json').exists():
-            result = segment_recording(row, archive_root, output, converter, decode, policy)
+            result = segment_recording(row, archive_root, output, converter, decode, policy, write_clips)
             results.append((row, result))
             print(f'{row["id"]} 保留 {len(result["rows"])} 段，退回 {sum(result["rejected"].values())} 段', flush=True)
     splits = {'train': [], 'validation': []}
@@ -482,6 +502,46 @@ def segment(plan_data, archive_root, output, converter, decode=decode_audio, pol
     return report
 
 
+# ---------------------------------------------------------------- materialize
+
+def materialize(plan_data, archive_root, output, target, ids=None, decode=decode_audio, log=print):
+    """Cut the manifest's clips from the source recordings into target/ (same relative paths), check each WAV's
+    SHA-256 against the manifest, and copy the manifests there: target/ is then a data root for
+    scripts/cloud_training_data.py and train_cloud_whisper.py. ids limits it to some clips (listening). Clips already
+    there with the right SHA-256 are kept (resumable)."""
+    sources = {row['id']: row for row in plan_data['recordings']}
+    wanted = set(ids) if ids else None
+    by_recording, manifests = {}, {}
+    for name in ('train', 'validation'):
+        path = output/'manifests'/f'{name}.jsonl'
+        body = path.read_text(encoding='utf-8') if path.exists() else ''
+        manifests[name] = body
+        for line in body.splitlines():
+            clip = json.loads(line)
+            if wanted is None or clip['id'] in wanted:
+                by_recording.setdefault(clip['recording_id'], []).append(clip)
+    written = kept = 0
+    mismatched = []
+    for recording, clips in by_recording.items():
+        todo = [c for c in clips if not ((target/c['audio_filepath']).exists() and sha256_file(target/c['audio_filepath']) == c['sha256'])]
+        kept += len(clips) - len(todo)
+        if not todo:
+            continue
+        samples = decode(archive_root/sources[recording]['audio'])
+        for clip in todo:
+            data, _ = wav_bytes(samples[int(clip['source_start']*RATE):int(clip['source_end']*RATE)])
+            if sha256_bytes(data) != clip['sha256']:
+                mismatched.append(clip['id'])
+                continue
+            write_bytes(target/clip['audio_filepath'], data)
+            written += 1
+        log(f'{recording}：{len(todo)} 段')
+    if wanted is None:
+        for name, body in manifests.items():
+            write_atomic(target/'manifests'/f'{name}.jsonl', body)
+    return dict(clips=sum(len(c) for c in by_recording.values()), written=written, kept=kept, mismatched=mismatched)
+
+
 def _count(rows):
     counts = {}
     for row in rows:
@@ -513,7 +573,7 @@ def markdown_report(report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('step', choices=['plan', 'transcribe', 'segment'])
+    parser.add_argument('step', choices=['plan', 'transcribe', 'segment', 'materialize'])
     parser.add_argument('--archive', required=True, help='twgbr-archive folder (recovery-version/, life-study/)')
     parser.add_argument('--output', required=True, help='e.g. MyDrive/meeting-live-captions/data/twgbr-v1')
     parser.add_argument('--life-study-messages', type=int, default=120, help='how many Life-Study messages to use')
@@ -521,6 +581,10 @@ def main():
     parser.add_argument('--model-label', default='whisper-large-v3-turbo')
     parser.add_argument('--max-minutes', type=float, default=150, help='transcribe time budget for this run')
     parser.add_argument('--trial', type=int, help='transcribe: only the first N recordings of each source (trial run)')
+    parser.add_argument('--no-clips', action='store_true',
+                        help='segment: keep only manifests (clip SHA-256 and source times), no WAV files in --output')
+    parser.add_argument('--target', help='materialize: folder to cut the clips into (e.g. /content/twgbr-v1 on Colab)')
+    parser.add_argument('--ids', help='materialize: only these clip ids (comma-separated)')
     args = parser.parse_args()
     archive_root, output = Path(args.archive), Path(args.output)
     plan_path = output/'plan.json'
@@ -539,9 +603,17 @@ def main():
             raise SystemExit('--model-dir is required')
         print(json.dumps(transcribe(data, archive_root, output, args.model_dir, args.model_label, args.max_minutes,
                                     max_recordings=args.trial), ensure_ascii=False))
+    elif args.step == 'materialize':
+        if not args.target:
+            raise SystemExit('--target is required')
+        result = materialize(data, archive_root, output, Path(args.target), ids=args.ids.split(',') if args.ids else None)
+        print(json.dumps({k: (len(v) if k == 'mismatched' else v) for k, v in result.items()}, ensure_ascii=False))
+        if result['mismatched']:
+            raise SystemExit(f"{len(result['mismatched'])} 段的 SHA-256 和 manifest 不同（音訊解碼結果改變？）："
+                             f"{', '.join(result['mismatched'][:10])}")
     else:
         from opencc import OpenCC
-        report = segment(data, archive_root, output, OpenCC('s2tw'))
+        report = segment(data, archive_root, output, OpenCC('s2tw'), write_clips=not args.no_clips)
         print(markdown_report(report))
 
 

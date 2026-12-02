@@ -220,6 +220,32 @@ class PipelineTests(unittest.TestCase):
             m.segment(plan, archive, output, OpenCC('s2tw'), decode=lambda p: self.fail('audio decoded again'))
             self.assertEqual((output/'manifests/train.jsonl').read_bytes(), before)
 
+    def test_no_clips_on_drive_then_materialize_cuts_the_same_clips_elsewhere(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archive, output, plan, _ = self.build(root)  # writes clips (the trial runs did)
+            with_clips = (output/'manifests/train.jsonl').read_text(encoding='utf-8')
+            for path in (output/'rows').glob('*.json'):
+                path.unlink()  # segment again from the cache
+            m.segment(plan, archive, output, OpenCC('s2tw'), decode=read_wav, write_clips=False)
+            self.assertEqual((output/'manifests/train.jsonl').read_text(encoding='utf-8'), with_clips)  # same SHA-256s
+            self.assertEqual(list((output/'audio').rglob('*.wav')), [])  # no clips left on "Drive"
+            train = [json.loads(l) for l in with_clips.splitlines()]
+            target = root/'colab-disk/twgbr-v1'
+            result = m.materialize(plan, archive, output, target, decode=read_wav, log=lambda *_: None)
+            self.assertEqual((result['written'], result['mismatched']), (len(train), []))
+            for row in train:
+                self.assertEqual(m.sha256_file(target/row['audio_filepath']), row['sha256'])
+            self.assertEqual((target/'manifests/train.jsonl').read_text(encoding='utf-8'), with_clips)  # a data root
+            again = m.materialize(plan, archive, output, target, decode=lambda p: self.fail('decoded again'), log=lambda *_: None)
+            self.assertEqual(again['kept'], len(train))  # resumable
+            listen = m.materialize(plan, archive, output, root/'listen', ids=[train[0]['id']], decode=read_wav, log=lambda *_: None)
+            self.assertEqual(listen['written'], 1)
+            self.assertFalse((root/'listen/manifests').exists())
+            louder = lambda p: read_wav(p)*0.5  # a different decode result is caught, not written
+            changed = m.materialize(plan, archive, output, root/'other', decode=louder, log=lambda *_: None)
+            self.assertEqual((changed['written'], len(changed['mismatched'])), (0, len(train)))
+
     def gate_config(self, output):
         config = json.loads((ROOT/'training/cloud-whisper-lora.json').read_text())
         config['data'].update(root=str(output), require_known_speakers=False)
@@ -320,8 +346,9 @@ class NotebookTests(unittest.TestCase):
         self.assertIn('TRIAL = True', joined)
         self.assertIn("'--trial', '5'", joined)
         self.assertIn("e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da", joined)  # same pinned model as the dev checks
-        for command in ('plan', 'transcribe', 'segment'):
+        for command in ('plan', 'transcribe', 'segment', 'materialize'):
             self.assertIn(f"step('{command}'", joined)
+        self.assertIn("step('segment', '--no-clips')", joined)  # the clips do not fit on Google Drive
 
 
 if __name__ == '__main__':
