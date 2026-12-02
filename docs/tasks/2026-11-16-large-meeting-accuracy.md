@@ -37,6 +37,7 @@
 | M2 經文對齊開發集（第 2 輪） | 同上（只重新計分） | 恢復本朗讀：換 667 段、變差 0（CER 12.55%→5.60%）；生命讀經：換 66 段，變好 20／一樣 41／變差 5（92.4%，門檻 99%）→ 未過；變差的都是講員讀舊譯本措辭 | 6da6fd7 |
 | M2 經文對齊開發集（第 3 輪） | 同上 | 恢復本朗讀：換 667 段、變差 0、CER 12.55%→6.06%（修好 1132／改壞 2）；生命讀經：換 66 段、變好 22／一樣 42／變差 2（97%；同音舊措辭）、經文對齊修好 27／改壞 3；使用者決定以不改壞標準上線 | a85cf7c |
 | M2 經文對齊（正式網址） | 3c62028：靜態檔（`/`、app.js、verse-align.js、outline.js、phonetic.js、bible-abbreviations.js、style.css）與 main 一致；`smoke-cloudflare`（`CAPTION_TEST_VERSE=弗1:23`）2 passed；瀏覽器（Playwright，模擬 Chrome 語音，非真人收音）：房主貼綱要（讀經 弗一22～23）→ 載入經文 2 節；朗讀弗一23 無標點且含同音錯字 2 處（祂→他、豐→風）→ 房主與觀眾（邀請連結）都顯示恢復本原文＋「（弗一23）」；一般句子不變、不加經節；觀眾看不到綱要與設定；桌面 1280／手機 390 無橫向捲動；無頁面錯誤；測試房間已刪除（200） | passed | 3c62028 |
+| M2 經文對齊（正式網址，2026-12-02 再驗） | db3c60f：靜態檔與 main 一致、health `verses:true`、`smoke-cloudflare`（`CAPTION_TEST_VERSE=弗1:23`）2 passed；瀏覽器：個人模式提示需廣播房間、房主載入綱要經文 2 節、模擬讀經「將萬有服在他的腳下並使他向著照會作萬有的頭」→ 房主與觀眾皆為「將萬有服在祂的腳下，並使祂向著召會作萬有的頭；（弗一22）」、一般講話不變、無頁面錯誤；測試房間已刪除 | passed | db3c60f |
 | M3 資料管線（合成資料） | `.venv/bin/python -m unittest test.test_twgbr_training_data test.test_cloud_training_data test.test_colab_notebook`：對齊／切段（含講員插話不進標籤、短停頓只在標點處切）、計畫排除開發集與多音檔、manifest 通過 gate、gate 拒絕錯誤權利依據／超過門檻／封存 test 用原文標籤、續跑不重做、筆記本未執行且固定版本 | passed（21） | cd0acf9 |
 | M3 真實資料 | Colab `twgbr_training_data.ipynb` | unrun | cd0acf9 |
 | 範例綱要 OCR | Colab `outline_ocr.ipynb` | **passed**：12 篇與篇題全對、無警告；經文 911 節 OCR 錯字率 0.27%（含印刷用字差異 1.06%） | 5eb91f6 |
