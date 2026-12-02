@@ -67,7 +67,7 @@
   - 排除：`life-study-dev-v1` 的 16 篇及其來源篇章、`bible-dev-v1` 的章、MEET 三場。
   - validation：另選約 2% 的書卷章節／篇章（整篇保留，不與 train 共用來源）。
 - manifest 沿用 `docs/cloud-training.md` 格式；`scripts/cloud_training_data.py` 的權利檢查新增明確類別 `license_status: "owner_internal_decision"`、`rights_evidence_ref: "docs/spec-large-meeting.md#2"`，**不可**標成 `approved`，也不移除檢查。
-- 產出：Drive `meeting-live-captions/data/twgbr-v1/`（音訊、manifests、資料報告：時數、段數、對齊分布、hash）。預估可用數十小時以上，以實際報告為準。
+- 產出：Drive `meeting-live-captions/data/twgbr-v1/`（manifests、資料報告：時數、段數、對齊分布、hash）。**片段不存 Drive**（試跑估計全部約 124 小時片段、WAV 約 14 GB，超過免費 Drive）：manifest 記每段在原錄音的起訖秒數與 WAV SHA-256，M4 訓練時用 `build_twgbr_training_data.py materialize` 從原錄音切到 Colab 暫存磁碟並核對 SHA-256。預估可用數十小時以上，以實際報告為準。
 - 實作（2026-11-18）：`scripts/build_twgbr_training_data.py`（plan → transcribe → segment，可續跑）＋ Colab `notebooks/twgbr_training_data.ipynb`（先 `TRIAL` 每種來源 5 個錄音、抽聽，再全部）。Whisper large-v3-turbo（與開發集同一個固定版本）產生逐字時間 → rapidfuzz 以**讀音（無聲調拼音）**對齊 → 只在「停頓（文字有標點時 ≥0.08 秒，否則 ≥0.25 秒）且前後各 2 字吻合」處切段 → 標籤是原文（含標點）。對齊 CER 也以讀音計算（試跑發現字元差異多是寫法變體 裡／裏、他／祂 與讀音正確的專名錯字 積澱／基甸，按字元算會丟掉音訊和原文相符、專名最多的片段；字元 CER 另存 `whisper_char_cer`）。另檢查每秒 1.5–9 字、至少 8 字；validation 與 train 文字完全相同的片段從 validation 移除。生命讀經預設先用 120 篇（`--life-study-messages`）。
 - 標籤類別：出版文字不是人工逐字稿，rows 標 `transcript_status: "source_text_aligned"`（附 `alignment_cer`、`alignment_max_cer`）、`local_reference_verified: false`、`speaker_id: null`（講員未知，分割以錄音為單位，報告註明講員隔離未證明）。`cloud_training_data.py` 只在 train／validation 接受此類別（CER ≤ 自己來源門檻且 ≤15%），封存 test 仍須 `human_verified`。
 
