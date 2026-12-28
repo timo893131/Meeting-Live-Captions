@@ -215,9 +215,22 @@ export class CaptionRoom extends DurableObject {
       ws.send(JSON.stringify({type:'ready',history:this.history,interim:this.host()?this.attachment(this.host()).interim||'':'',hostOnline:!!this.host()}));
       this.broadcast({type:'presence',hostOnline:!!this.host()});return;
     }
-    if(attached.role!=='host'||msg.type!=='caption'||typeof msg.text!=='string'||msg.text.length>8000)return;
+    if(attached.role!=='host'||(msg.type!=='caption'&&msg.type!=='edit')||typeof msg.text!=='string'||msg.text.length>8000)return;
     if(attached.until<Date.now()){attached.count=0;attached.until=Date.now()+60000;}
     if(++attached.count>600)return;
+    if(msg.type==='edit') {
+      ws.serializeAttachment(attached);
+      if(typeof msg.id!=='string'||!msg.text.trim())return;
+      let entry;
+      await this.ctx.blockConcurrencyWhile(async()=>{
+        entry=this.history.find(old=>old.id===msg.id);if(!entry)return;
+        entry.text=msg.text;
+        while(new TextEncoder().encode(JSON.stringify(this.history)).length>90000)this.history.shift();
+        await this.ctx.storage.put('history',this.history);
+      });
+      if(entry)this.broadcast({type:'edit',entry});
+      return;
+    }
     if(msg.final===true) {
       attached.interim='';ws.serializeAttachment(attached);
       const entry={id:randomHex(8),text:msg.text,time:Date.now()};

@@ -1,9 +1,10 @@
 import {defaultGlossary, startingGlossary, parseGlossary, correctText} from '/glossary.js';
-import {DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, phoneticCorrect, pinyinReady} from '/phonetic.js';
+import {addLearned, correctCaptionText, learnFromEdit, learnedOptions} from '/learn.js';
+import {DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/phonetic.js';
 import {parseOutline, correctionOptions, splitMessages} from '/outline.js';
 import {preparePassages, alignCaption} from '/verse-align.js';
 import {BIBLE_BOOKS, CORE_TERMS, LIFE_STUDY_TERMS, BIBLE_NAMES} from '/church-terms.js';
-import {ALWAYS_CORRECTED} from '/always-corrected.js';
+import {ALWAYS_CORRECTED, OTHER_SPELLINGS} from '/always-corrected.js';
 import {RATE, createSegmenter, startMicrophone, startMicrophoneChunks, encodeWav, createOrderedQueue} from '/speech-chunker.js';
 import {MAX_BACKLOG, TOO_SLOW, createLocalAsr, fetchManifest, isHandheld} from '/local-asr.js';
 
@@ -157,9 +158,23 @@ const VERSE = /^(.+)(（\p{Script=Han}{1,3}[一二三四五六七八九十百〇
 function captionLine(p, entry) {
   const verse = entry.text.match(VERSE);
   p.dataset.id = entry.id || ''; p.classList.toggle('verse', Boolean(verse));
-  if (!verse) { p.textContent = entry.text; return p; }
-  const ref = document.createElement('span'); ref.className = 'verseRef'; ref.textContent = verse[2];
-  p.replaceChildren(verse[1], ref); return p;
+  if (verse) {
+    const ref = document.createElement('span'); ref.className = 'verseRef'; ref.textContent = verse[2];
+    p.replaceChildren(verse[1], ref);
+  } else p.textContent = entry.text;
+  if (mode !== 'viewer' && entry.id) {  // the label is drawn by CSS, so the line's text stays the caption alone
+    const fix = document.createElement('button'); fix.className = 'fix'; fix.type = 'button'; fix.setAttribute('aria-label', '改正這句字幕');
+    p.append(fix);
+  }
+  return p;
+}
+function replaceEntry(entry) {
+  const old = entry && typeof entry.text === 'string' && entries.find(item => item.id === entry.id);
+  if (!old) return;
+  old.text = entry.text;
+  const p = [...$('captions').children].find(node => node.dataset.id === entry.id);
+  if (p) captionLine(p, old);
+  if (following) showLatest();
 }
 function addEntry(entry) {
   if (!entry || typeof entry.text !== 'string' || (entry.id && entries.some(old => old.id === entry.id))) return;
@@ -282,8 +297,9 @@ function currentOutline() {
 }
 function captionCorrection() {
   const value = $('glossary').value, outline = correctionOptions(currentOutline(), {nearSkip: NEAR_SKIP});
-  return {glossary: parseGlossary(value), terms: [...DEFAULT_TERMS, ...outline.terms, ...parseTerms(value)],
-    options: outline.nearTerms ? {nearTerms: outline.nearTerms} : {}};
+  const glossary = parseGlossary(value), learned = learnedOptions(glossary, {known: DEFAULT_TERMS, common: commonWords || undefined, nearSkip: NEAR_SKIP});
+  return {glossary, terms: [...DEFAULT_TERMS, ...outline.terms, ...parseTerms(value), ...learned.terms],
+    options: {nearTerms: new Set([...(outline.nearTerms || []), ...learned.nearTerms])}};
 }
 // Verse alignment (M2): the host of a broadcast room fetches the outline's Recovery Version verses from the private
 // store; a final caption that reads one of them shows the verse text and its reference (verse-align.js).
@@ -326,10 +342,67 @@ function alignVerses(text) {
   const aligned = alignCaption(text, verseState.passages);
   return aligned ? `${aligned.text}（${aligned.label}）` : text;
 }
-function correctCaption(text, {glossary, terms, options}) {
-  const exact = correctText(text, glossary);
-  return $('phonetic').checked ? phoneticCorrect(exact, terms, options).text : exact;
+function correctCaption(text, correction) {
+  return correctCaptionText(text, {...correction, phonetic: $('phonetic').checked}).text;
 }
+
+// The host fixes a finished caption: every viewer's line changes too, and the corrected words are remembered.
+let fixing = null;
+function showLearned() {
+  const box = $('fixLearned'), choices = new Map([...box.querySelectorAll('input')].map(input => [input.value, input.checked]));
+  fixing.pairs = learnFromEdit(fixing.text, $('fixText').value, {terms: [...DEFAULT_TERMS, ...captionCorrection().terms], common: commonWords || undefined});
+  box.hidden = !fixing.pairs.length;
+  box.replaceChildren(...fixing.pairs.map(pair => {
+    const label = document.createElement('label'), input = document.createElement('input');
+    label.className = 'check'; input.type = 'checkbox'; input.value = `${pair.from}=${pair.to}`;
+    input.checked = choices.get(input.value) ?? !pair.risky;
+    label.append(input, `以後聽到「${pair.from}」都改成「${pair.to}」${pair.risky ? '（「' + pair.from + '」也是常用詞，確定才勾選）' : ''}`);
+    return label;
+  }));
+}
+function openFix(id) {
+  const entry = entries.find(item => item.id === id);
+  if (!entry) return;
+  fixing = {id, text: entry.text, pairs: []};
+  $('fixText').value = entry.text; $('fixLearned').replaceChildren(); $('fixError').hidden = true;
+  showLearned(); $('fixDialog').showModal();
+  if (!commonWords) void loadPinyinData().then(() => { if (fixing?.id === id) showLearned(); });
+}
+const canPublish = () => mode !== 'host' || (roomState === 'ready' && socket?.readyState === WebSocket.OPEN);
+function publishFix(id, text) {
+  if (mode === 'host') socket.send(JSON.stringify({type: 'edit', id, text}));  // shown when the room sends it back
+  else replaceEntry({id, text});
+}
+$('captions').addEventListener('click', event => {
+  const button = event.target.closest('.fix');
+  if (button) openFix(button.parentElement.dataset.id);
+});
+$('fixText').oninput = showLearned;
+$('fixText').onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); $('fixForm').requestSubmit(); } };
+$('fixCancel').onclick = () => $('fixDialog').close();
+$('fixDialog').onclose = () => { fixing = null; };
+$('fixForm').onsubmit = event => {
+  event.preventDefault();
+  const text = $('fixText').value.replace(/\s*\n\s*/g, ' ').trim();
+  if (!text) { $('fixError').textContent = '字幕不能是空白。'; $('fixError').hidden = false; return; }
+  if (!canPublish()) { $('fixError').textContent = '房間正在重新連線，請稍後再按儲存。'; $('fixError').hidden = false; return; }
+  const {id, pairs} = fixing, chosen = new Set([...$('fixLearned').querySelectorAll('input:checked')].map(input => input.value));
+  const learned = pairs.filter(pair => chosen.has(`${pair.from}=${pair.to}`));
+  if (text !== fixing.text) publishFix(id, text);
+  $('fixDialog').close();
+  if (!learned.length) return;
+  $('glossary').value = addLearned($('glossary').value, learned);
+  let saved = true;
+  try { localStorage.setItem('churchGlossary', $('glossary').value); } catch { saved = false; }
+  // The same mishearing in the latest lines is fixed as well.
+  const glossary = learned.map(pair => [pair.from, pair.to]);
+  let others = 0;
+  for (const entry of entries.slice(-50)) {
+    const fixed = entry.id && entry.id !== id ? correctText(entry.text, glossary) : entry.text;
+    if (fixed !== entry.text) { publishFix(entry.id, fixed); others++; }
+  }
+  message(`已記住 ${learned.map(pair => `「${pair.from}」→「${pair.to}」`).join('、')}${others ? `，並改正前面 ${others} 句` : ''}。${saved ? '可在「教會詞彙」刪除。' : '此瀏覽器無法儲存，只在這次使用期間生效。'}`, 'success');
+};
 
 function beginRecognition(run) {
   if (!wantsAudio || run !== speechGeneration) return;
@@ -648,6 +721,7 @@ function connectRoom() {
       if (mode === 'viewer') $('joinPanel').hidden = true;
     }
     if (msg.type === 'final') { addEntry(msg.entry); setInterim(); }
+    if (msg.type === 'edit') replaceEntry(msg.entry);
     if (msg.type === 'interim' && typeof msg.text === 'string') setInterim(msg.text);
     if (msg.type === 'presence') {
       hostOnline = !!msg.hostOnline;
@@ -890,6 +964,7 @@ $('builtinTerms').ontoggle = () => {
   const groups = [
     ['聖經書卷', BIBLE_BOOKS], ['教會專名', CORE_TERMS], ['生命讀經常用專名', LIFE_STUDY_TERMS],
     ['一般詞一律校正', Object.entries(ALWAYS_CORRECTED).map(([heard, term]) => `${heard}→${term}`)],
+    ['其他譯名一律校正', Object.entries(OTHER_SPELLINGS).map(([heard, term]) => `${heard}→${term}`)],
     ['聖經人名地名', BIBLE_NAMES]
   ];
   for (const [title, list] of groups) {

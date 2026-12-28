@@ -7,8 +7,9 @@
 //   out: {"glossary": [...], "phonetic": [...], "changes": [[{from,to,index}], ...]}
 import {readFileSync} from 'node:fs';
 import {startingGlossary, parseGlossary, correctText} from '../glossary.js';
+import {correctCaptionText, learnedOptions} from '../public/learn.js';
 import * as pinyinData from '../public/pinyin-zh.js';
-import {DEFAULT_TERMS, CORE_DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, phoneticCorrect} from '../public/phonetic.js';
+import {DEFAULT_TERMS, CORE_DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms} from '../public/phonetic.js';
 import {parseOutline, correctionOptions} from '../public/outline.js';
 import {alignCaption, preparePassages} from '../public/verse-align.js';
 
@@ -22,12 +23,15 @@ loadPinyin(pinyinData);
 const outline = typeof input.outline === 'string' && input.outline.trim()
   ? parseOutline(input.outline, {common: new Set(pinyinData.COMMON.split('|')), known: DEFAULT_TERMS}) : null;
 const options = correctionOptions(outline, {nearSkip: NEAR_SKIP});
-const pairs = parseGlossary(textarea), terms = [...base, ...options.terms, ...parseTerms(textarea)];
+const pairs = parseGlossary(textarea);
+const learned = learnedOptions(pairs, {known: DEFAULT_TERMS, common: new Set(pinyinData.COMMON.split('|')), nearSkip: NEAR_SKIP});
+const terms = [...base, ...options.terms, ...parseTerms(textarea), ...learned.terms];
+const nearTerms = options.nearTerms || learned.nearTerms.length ? new Set([...(options.nearTerms || []), ...learned.nearTerms]) : null;
 const passages = Array.isArray(input.verses) ? preparePassages(input.verses) : null;
 const glossary = [], phonetic = [], changes = [], aligned = [], alignments = [];
 for (const segment of input.segments) {
   const exact = correctText(segment, pairs);
-  const result = phoneticCorrect(exact, terms, options.nearTerms ? {nearTerms: options.nearTerms} : {near: input.near === true});
+  const result = correctCaptionText(segment, {glossary: pairs, terms, options: nearTerms ? {nearTerms} : {near: input.near === true}});
   glossary.push(exact); phonetic.push(result.text); changes.push(result.changes);
   if (passages) {
     const verse = alignCaption(result.text, passages);

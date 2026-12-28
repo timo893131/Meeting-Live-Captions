@@ -87,6 +87,7 @@
         <div id="builtinList"></div>
       </details>
       <label>詞彙校正表<textarea id="glossary" rows="10" spellcheck="false"></textarea></label>
+      <p class="hint">按字幕旁的「改」改正錯字，改過的詞會自動加到這裡，之後不再聽錯；不要的可直接刪掉該行再儲存。</p>
       <p class="hint">每行輸入「辨識結果=正確詞彙」做固定替換；只寫一個詞（不含「=」）會加入同音校正，例如講員或地名。依講員與聚會用語調整，校正後的字幕也會分享給房間內的人。</p>
       <div class="actions"><button id="saveGlossary">儲存詞彙表</button><button id="resetGlossary">清空詞彙表</button></div>
       <p class="hint">詞彙表儲存在這台瀏覽器。這是文字校正，並非模型訓練；相同字詞的項目僅用於整理專有名詞。</p>
@@ -101,6 +102,15 @@
     </details>
     <footer>建議使用桌面版 Chrome，並在 HTTPS 網站允許麥克風。<br>選「這台電腦」時，聲音只在房主的電腦上辨識；選 Whisper 或 Chrome 時，聲音會送到 Cloudflare Workers AI 或瀏覽器的語音服務。本站不保存音訊；請事先取得參與者同意。字幕可能有誤，經文請以聖經為準。<br>手機鎖屏或將瀏覽器切至背景可能暫停收音；恢復後請確認收音與房間狀態。</footer>
   </main>
+  <dialog id="fixDialog" aria-labelledby="fixTitle">
+    <form id="fixForm">
+      <h2 id="fixTitle">改正這句字幕</h2>
+      <label>字幕內容<textarea id="fixText" rows="4" maxlength="2000" spellcheck="false"></textarea></label>
+      <div id="fixLearned" class="learned" aria-live="polite" hidden></div>
+      <p id="fixError" class="fixError" role="alert" hidden></p>
+      <div class="actions"><button type="submit" class="primary">儲存</button><button type="button" id="fixCancel">取消</button></div>
+    </form>
+  </dialog>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

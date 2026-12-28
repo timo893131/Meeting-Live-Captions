@@ -18,7 +18,12 @@ test('Cloudflare assets, password/invite auth, broadcast, QR and room deletion',
  host.ws.send(JSON.stringify({type:'caption',text:'平安',final:false}));assert.equal((await viewer.next('interim')).text,'平安');
  viewer.ws.send(JSON.stringify({type:'caption',text:'unauthorized',final:true}));
  host.ws.send(JSON.stringify({type:'caption',text:'耶穌基督的恩典',final:true}));assert.equal((await viewer.next('final')).entry.text,'耶穌基督的恩典');assert.equal((await invited.next('final')).entry.text,'耶穌基督的恩典');
- const late=await open({password:room.password});assert.deepEqual((await late.next('ready')).history.map(e=>e.text),['耶穌基督的恩典']);
+ const fixed=(await host.next('final')).entry;
+ viewer.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'unauthorized'}));
+ host.ws.send(JSON.stringify({type:'edit',id:'missing',text:'無此字幕'}));host.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'  '}));
+ host.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'耶穌基督的恩典。'}));
+ assert.deepEqual((await viewer.next('edit')).entry,{...fixed,text:'耶穌基督的恩典。'});
+ const late=await open({password:room.password});assert.deepEqual((await late.next('ready')).history.map(e=>e.text),['耶穌基督的恩典。']);
  assert.equal((await fetch(base+'/api/qr?room='+room.id)).status,403);
  const qr=await fetch(base+'/api/qr?room='+room.id,{headers:{Authorization:'Bearer '+room.hostToken}});assert.match(qr.headers.get('content-type'),/image\/svg\+xml/);assert.match(await qr.text(),/<svg/);
  assert.equal((await fetch(base+'/api/rooms/'+room.id,{method:'DELETE'})).status,403);
