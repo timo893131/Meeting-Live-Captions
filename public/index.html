@@ -9,17 +9,16 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header><a href="/" class="brand"><span aria-hidden="true">✦</span> 聚會字幕</a><span>讓每一句話，都能被看見</span></header>
+  <header><a href="/" class="brand"><span aria-hidden="true">✦</span> 聚會字幕</a><button id="theme" class="compact" aria-pressed="false" aria-label="深色畫面">深色</button></header>
   <main>
     <section class="intro">
-      <p class="eyebrow">MEETING LIVE CAPTIONS</p>
-      <h1>一起聆聽，<br>一起看見。</h1>
-      <p>清楚的字幕，安心的聚會。選擇自己的聆聽方式。</p>
+      <h1>一起聆聽，一起看見。</h1>
+      <p>房主的電腦聽講，大家在自己的手機看字幕。</p>
     </section>
     <section class="controls" aria-label="模式選擇">
-      <button id="personal" class="mode selected" aria-pressed="true"><span class="modeNumber" aria-hidden="true">01</span><span>個人模式<small>在自己的裝置顯示字幕</small></span></button>
-      <button id="host" class="mode" aria-pressed="false"><span class="modeNumber" aria-hidden="true">02</span><span>廣播模式<small>建立房間，分享即時字幕</small></span></button>
-      <button id="viewer" class="mode" aria-pressed="false"><span class="modeNumber" aria-hidden="true">03</span><span>加入房間<small>輸入代碼與密碼，開始聆聽</small></span></button>
+      <button id="personal" class="mode selected" aria-pressed="true"><span>個人模式<small>在自己的裝置顯示字幕</small></span></button>
+      <button id="host" class="mode" aria-pressed="false"><span>廣播模式<small>建立房間，分享即時字幕</small></span></button>
+      <button id="viewer" class="mode" aria-pressed="false"><span>加入房間<small>輸入代碼與密碼，開始聆聽</small></span></button>
     </section>
     <section id="joinPanel" class="card" hidden>
       <h2>加入聚會</h2>
@@ -41,8 +40,12 @@
       </div>
     </section>
     <section class="card captionCard" aria-labelledby="captionTitle">
-      <div class="captionHeader"><div><p class="sectionLabel">LIVE CAPTIONS</p><h2 id="captionTitle">即時字幕</h2></div><button id="focusView" aria-pressed="false">專注閱讀</button></div>
+      <div class="captionHeader"><h2 id="captionTitle">即時字幕</h2><div class="actions"><button id="leaveRoom" class="compact" hidden>離開房間</button><button id="focusView" class="compact" aria-pressed="false">專注閱讀</button></div></div>
       <div class="statusRow"><span id="status" class="badge" data-tone="neutral" role="status">個人模式</span><span id="micStatus" class="badge" data-tone="neutral" role="status">尚未收音</span><button id="reconnect" class="compact" hidden>重新連線</button></div>
+      <div id="device" class="device" data-tone="neutral" hidden>
+        <div><strong>用這台電腦辨識</strong><p id="deviceStatus" role="status"></p><progress id="deviceProgress" max="1" value="0" aria-label="下載進度" hidden></progress></div>
+        <button id="checkDevice" class="compact">檢查這台裝置</button>
+      </div>
       <div class="captionArea">
         <div id="captions" role="log" aria-label="確定字幕，可捲動閱讀" aria-live="polite" aria-relevant="additions" tabindex="0"><p class="placeholder">準備好了，按下「開始收音」。</p></div>
         <button id="latest" class="latest" hidden>回到最新字幕 ↓</button>
@@ -50,27 +53,17 @@
       <div class="interimArea"><span id="interimLabel" class="sectionLabel" hidden>辨識中</span><p id="interim" aria-hidden="true"></p></div>
       <div class="toolbar">
         <div class="actions"><button id="start" class="primary"><span aria-hidden="true">●</span> 開始收音</button><button id="stop" disabled>停止收音</button><button id="export" disabled>下載字幕</button></div>
-        <label class="size" for="fontSize">字級 <input id="fontSize" type="range" min="20" max="56" value="30"><output id="fontValue" for="fontSize">30</output></label>
+        <div class="size" role="group" aria-label="字幕大小"><button id="fontDown" class="compact" aria-label="字幕縮小">A−</button><input id="fontSize" type="range" min="20" max="56" value="30" aria-label="字級"><button id="fontUp" class="compact" aria-label="字幕放大">A＋</button><output id="fontValue" for="fontSize">30</output></div>
         <label id="wakeControl" class="check" hidden><input id="keepAwake" type="checkbox" checked> 保持螢幕亮起</label>
       </div>
       <p id="wakeNote" class="hint" hidden></p>
       <p id="message" role="alert" hidden></p>
     </section>
     <details id="settings" class="card">
-      <summary>語音與教會詞彙設定</summary>
-      <label>辨識方式<select id="engine"><option value="whisper">Whisper（較準；字幕約 8–12 秒後出現）</option><option value="chrome">Chrome 即時辨識（立即出現，較不準）</option></select></label>
-      <p id="engineHint" class="hint">Whisper 在 Cloudflare 上辨識，任何瀏覽器都能用；用 Chrome 時，正在說的話會先以灰字預覽。免費額度每天約 3.5 小時，用完會自動改用 Chrome。</p>
-      <label>辨識語言<select id="language"><option value="zh-TW">繁體中文／國語</option><option value="en-US">English</option></select></label>
-      <label class="check"><input type="checkbox" id="phonetic" checked> 同音教會專名校正（例：以服所書→以弗所書、詔會→召會）</label>
-      <p class="hint">讀音完全相同才會改，只處理書卷名與教會專名，不改一般用字。</p>
-      <p class="hint">每行輸入「辨識結果=正確詞彙」做固定替換；只寫一個詞（不含「=」）會加入同音校正，例如講員或地名。依講員與聚會用語調整，校正後的字幕也會分享給房間內的人。</p>
-      <details id="builtinTerms" class="builtinTerms">
-        <summary>查看內建教會專名（自動校正，不必加入詞彙表）</summary>
-        <div id="builtinList"></div>
-      </details>
-      <label>詞彙校正表<textarea id="glossary" rows="10" spellcheck="false"></textarea></label>
-      <div class="actions"><button id="saveGlossary">儲存詞彙表</button><button id="resetGlossary">清空詞彙表</button></div>
-      <label>本場綱要（選填）<textarea id="outline" rows="6" spellcheck="false" maxlength="60000" placeholder="貼上當堂信息的綱要：篇題、讀經、要點（從 PDF 複製的文字或轉好的 Markdown 都可以）"></textarea></label>
+      <summary>聚會前設定<small>本場綱要、辨識方式、教會詞彙</small></summary>
+      <section>
+      <h3>本場綱要</h3>
+      <label>貼上綱要（選填，專名與經節會更準）<textarea id="outline" rows="6" spellcheck="false" maxlength="60000" placeholder="貼上當堂信息的綱要：篇題、讀經、要點（從 PDF 複製的文字或轉好的 Markdown 都可以）"></textarea></label>
       <label class="check"><input type="checkbox" id="verseAlign" checked> 讀經時換成恢復本經文並標出經節（需本場綱要；廣播房間的房主）</label>
       <p id="outlineSummary" class="hint" role="status" aria-live="polite"></p>
       <label>或從檔案載入綱要（PDF、.md、.txt）<input id="outlineFile" type="file" accept=".pdf,application/pdf,.md,.markdown,.txt,text/plain,text/markdown"></label>
@@ -78,15 +71,35 @@
       <label id="outlinePartLabel" hidden>檔案裏有多篇，選當堂這一篇<select id="outlinePart"></select></label>
       <div class="actions"><button id="clearOutline">清除綱要</button></div>
       <p class="hint">綱要只用來校正本場字幕：綱要裡的書卷、教會專名與聖經人名，讀音相近時也會改正；綱要中重複出現的專有名詞會加入同音校正。綱要只存在這台瀏覽器，不會傳到伺服器，也不會給觀看者；換下一篇時請貼上新的綱要。</p>
+      </section>
+      <section>
+      <h3>辨識方式</h3>
+      <label>由誰辨識<select id="engine"><option value="local">這台電腦（即時、免費、無時數限制）</option><option value="whisper">雲端 Whisper（字幕約 8–12 秒後出現）</option><option value="chrome">Chrome 即時辨識（較不準）</option></select></label>
+      <p id="engineHint" class="hint"></p>
+      <label>辨識語言<select id="language"><option value="zh-TW">繁體中文／國語</option><option value="en-US">English</option></select></label>
+      </section>
+      <section>
+      <h3>教會詞彙</h3>
+      <label class="check"><input type="checkbox" id="phonetic" checked> 同音教會專名校正（例：以服所書→以弗所書、詔會→召會）</label>
+      <p class="hint">讀音完全相同才會改，只處理書卷名與教會專名，不改一般用字。</p>
+      <details id="builtinTerms" class="builtinTerms">
+        <summary>查看內建教會專名（自動校正，不必加入詞彙表）</summary>
+        <div id="builtinList"></div>
+      </details>
+      <label>詞彙校正表<textarea id="glossary" rows="10" spellcheck="false"></textarea></label>
+      <p class="hint">每行輸入「辨識結果=正確詞彙」做固定替換；只寫一個詞（不含「=」）會加入同音校正，例如講員或地名。依講員與聚會用語調整，校正後的字幕也會分享給房間內的人。</p>
+      <div class="actions"><button id="saveGlossary">儲存詞彙表</button><button id="resetGlossary">清空詞彙表</button></div>
+      <p class="hint">詞彙表儲存在這台瀏覽器。這是文字校正，並非模型訓練；相同字詞的項目僅用於整理專有名詞。</p>
+      </section>
       <div id="fileTest" class="fileTest">
-        <label>用音檔測試辨識（個人模式）<input id="testAudio" type="file" accept="audio/*"></label>
-        <p class="hint">選擇錄音檔後依上方「辨識方式」處理，不需要喇叭或麥克風，聲音也不會播出。<b>Whisper</b>：在停頓處切段後送 Cloudflare 辨識，30 分鐘的錄音約幾分鐘完成，約用掉當天免費額度的 15%。<b>Chrome</b>：以正常速度交給 Chrome 辨識，30 分鐘約需 30 分鐘，需要桌面版 Chrome 133 以上。完成後按「下載字幕」；處理期間請保持此分頁開啟。</p>
+        <h3>用音檔測試</h3>
+        <label>選擇錄音檔（個人模式）<input id="testAudio" type="file" accept="audio/*"></label>
+        <p class="hint">選擇錄音檔後依上方「辨識方式」處理，不需要喇叭或麥克風，聲音也不會播出。<b>這台電腦</b>：比播放快數倍，不用額度。<b>Whisper</b>：30 分鐘的錄音約幾分鐘完成，約用掉當天免費額度的 15%。<b>Chrome</b>：以正常速度辨識，需要桌面版 Chrome 133 以上。處理期間請保持此分頁開啟。</p>
         <p id="fileProgress" class="hint" role="status" hidden></p>
         <button id="diagnostics" class="compact" hidden>下載診斷紀錄</button>
       </div>
-      <p class="hint">詞彙表儲存在這台瀏覽器。這是文字校正，並非模型訓練；相同字詞的項目僅用於整理專有名詞。</p>
     </details>
-    <footer>建議使用桌面版 Chrome，並在 HTTPS 網站允許麥克風。<br>音訊會送到 Cloudflare Workers AI 或瀏覽器的語音服務辨識，本站不保存音訊；請事先取得參與者同意。字幕可能有誤，經文請以聖經為準。<br>手機鎖屏或將瀏覽器切至背景可能暫停收音；恢復後請確認收音與房間狀態。</footer>
+    <footer>建議使用桌面版 Chrome，並在 HTTPS 網站允許麥克風。<br>選「這台電腦」時，聲音只在房主的電腦上辨識；選 Whisper 或 Chrome 時，聲音會送到 Cloudflare Workers AI 或瀏覽器的語音服務。本站不保存音訊；請事先取得參與者同意。字幕可能有誤，經文請以聖經為準。<br>手機鎖屏或將瀏覽器切至背景可能暫停收音；恢復後請確認收音與房間狀態。</footer>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

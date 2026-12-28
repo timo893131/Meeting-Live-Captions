@@ -17,3 +17,6 @@ __pycache__/
 
 # Hallmark design-run records and screenshots
 /.hallmark/
+
+# Speech model assets (downloaded and split by scripts/prepare-asr.mjs)
+/.asr-assets/

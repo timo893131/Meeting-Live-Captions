@@ -121,24 +121,38 @@ const WORKLET = `registerProcessor('caption-tap', class extends AudioWorkletProc
   }
 });`;
 
-/** Microphone → 16 kHz chunks. onChunk(Float32Array) is called for every finished chunk. */
-export async function startMicrophoneChunks(onChunk, options = {}) {
+/** Microphone → 16 kHz samples, about every 85 ms. */
+export async function startMicrophone(onSamples) {
   const stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true}});
   const context = new AudioContext();
   const url = URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'}));
   try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
   const source = context.createMediaStreamSource(stream), tap = new AudioWorkletNode(context, 'caption-tap');
-  const resample = createResampler(context.sampleRate), segmenter = createSegmenter(options);
+  const resample = createResampler(context.sampleRate);
   let stopped = false;
-  tap.port.onmessage = event => { if (!stopped) for (const chunk of segmenter.push(resample(event.data))) onChunk(chunk); };
+  tap.port.onmessage = event => { if (!stopped) onSamples(resample(event.data)); };
   source.connect(tap);  // not connected to the speakers
   await context.resume();
   return {
     stream,
     stop() {
       if (stopped) return; stopped = true;
-      for (const chunk of segmenter.flush()) onChunk(chunk);
       tap.port.onmessage = null; source.disconnect(); stream.getTracks().forEach(track => track.stop()); context.close().catch(() => {});
+    }
+  };
+}
+
+/** Microphone → 16 kHz chunks cut at pauses. onChunk(Float32Array) is called for every finished chunk. */
+export async function startMicrophoneChunks(onChunk, options = {}) {
+  const segmenter = createSegmenter(options);
+  const microphone = await startMicrophone(samples => { for (const chunk of segmenter.push(samples)) onChunk(chunk); });
+  let stopped = false;
+  return {
+    stream: microphone.stream,
+    stop() {
+      if (stopped) return; stopped = true;
+      microphone.stop();
+      for (const chunk of segmenter.flush()) onChunk(chunk);
     }
   };
 }

@@ -5,7 +5,8 @@ import {createApp} from '../server.js';
 
 let browser, server, wss, base;
 before(async () => {
-  const app = createApp(); server = app.server; wss = app.wss;
+  // The recognizer on this computer (/asr) is stubbed where a test needs it.
+  const app = createApp({asr: null}); server = app.server; wss = app.wss;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   base = 'http://127.0.0.1:' + server.address().port;
   browser = await chromium.launch({headless: true, args: ['--autoplay-policy=no-user-gesture-required'], ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {})});
@@ -93,6 +94,9 @@ test('microphone state waits for actual startup, deduplicates final results, and
 async function whisperSite(context, transcribe) {
   await context.route('**/api/health', route => route.fulfill({json: {ok: true, runtime: 'cloudflare', transcribe: true}}));
   await context.route('**/api/transcribe**', transcribe);
+  await tone(context);
+}
+async function tone(context) {
   await context.addInitScript(() => {
     if (!navigator.mediaDevices) return;  // about:blank before the site loads
     navigator.mediaDevices.getUserMedia = async () => {
@@ -157,6 +161,105 @@ test('audio-file test with Whisper sends the file in pause-cut chunks and shows 
   await expect(page.locator('#captions p')).toHaveText(['我們讀以弗所書', '第2段', '第3段']);
   await expect(page.locator('#fileProgress')).toBeHidden();
   assert.equal(calls, 3);
+});
+
+// Recognition on this computer: the real worker needs the 170 MB model, so a small stand-in answers the same messages.
+async function localSite(context, {speed = 0.2, whisper = false} = {}) {
+  await context.route('**/asr/manifest.json', route => route.fulfill({json: {version: 'test', base: '/asr/v/test/', model: []}}));
+  for (const file of ['cn2t.js', 't2cn.js']) {
+    const pairs = file === 'cn2t.js' ? [['苏', '蘇'], ['们', '們'], ['读', '讀']] : [['羅', '罗'], ['蘇', '苏']];
+    await context.route('**/asr/v/test/' + file, route => route.fulfill({contentType: 'text/javascript',
+      body: `export const Converter = () => text => ${JSON.stringify(pairs)}.reduce((t, [a, b]) => t.replaceAll(a, b), text);`}));
+  }
+  await context.route('**/local-asr-worker.js', route => route.fulfill({contentType: 'text/javascript', body: `
+    let session = 0, heard = 0;
+    const channel = new BroadcastChannel('asr-test');
+    channel.onmessage = ({data}) => { if (data === 'crash') postMessage({type: 'error', message: 'test'}); else postMessage({...data, session}); };
+    onmessage = ({data}) => {
+      if (data.type === 'load') { channel.postMessage({hotwords: data.hotwords}); postMessage({type: 'progress', loaded: 1, total: 1}); postMessage({type: 'ready', id: data.id, speed: ${speed}}); }
+      if (data.type === 'begin') session = data.session;
+      if (data.type === 'audio') { heard += data.samples.length; if (!self.stuck) postMessage({type: 'ack', session, samples: data.samples.length}); }
+      if (data.type === 'flush') { postMessage({type: 'final', session, text: '最后一句'}); postMessage({type: 'flushed', session}); }
+    };`}));
+  if (whisper) await whisperSite(context, route => route.fulfill({json: {text: '雲端字幕'}})); else await tone(context);
+  await context.addInitScript(() => {
+    const channel = new BroadcastChannel('asr-test'); window.__hotwords = [];
+    channel.onmessage = ({data}) => { if (data.hotwords) window.__hotwords = data.hotwords; };
+    window.__asr = data => channel.postMessage(data);
+  });
+}
+
+test('this computer recognizes by default: captions are cleaned, converted, corrected; stop keeps the last words', async t => {
+  const {page} = await fixture(t, context => localSite(context));
+  await expect(page.locator('#engine')).toHaveValue('local');
+  await page.locator('#checkDevice').click();
+  await expect(page.locator('#deviceStatus')).toContainText('即時的 5.0 倍');
+  const hotwords = await page.evaluate(() => window.__hotwords);
+  assert.ok(hotwords.includes('罗馬書') && !hotwords.includes('羅馬書'), 'built-in terms are passed on simplified');  // the stand-in converts 羅 only
+  await page.locator('#start').click();
+  await expect(page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+  await page.evaluate(() => window.__asr({type: 'partial', text: '， 我们读 以服所书'}));
+  await expect(page.locator('#interim')).toContainText('我們讀');
+  await page.evaluate(() => window.__asr({type: 'final', text: '， 我们读 耶苏 ， 阿们 。'}));
+  await expect(page.locator('#captions p')).toHaveText('我們讀耶穌，阿們。');
+  await page.locator('#stop').click();
+  await expect(page.locator('#captions p')).toHaveCount(2);
+  await expect(page.locator('#micStatus')).toHaveText('尚未收音');
+  assert.equal(await page.evaluate(() => window.__speechCount), 0);
+});
+
+test('a computer that is too slow, or an engine that stops, continues with Whisper', async t => {
+  const slow = await fixture(t, context => localSite(context, {speed: 1.4, whisper: true}));
+  await slow.page.locator('#start').click();
+  await expect(slow.page.locator('#message')).toContainText('速度不足，已改用雲端 Whisper');
+  await expect(slow.page.locator('#micStatus')).toHaveText('收音中・Whisper');
+  const crash = await fixture(t, context => localSite(context, {whisper: true}));
+  await crash.page.locator('#start').click();
+  await expect(crash.page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+  await crash.page.evaluate(() => { window.__asr({type: 'partial', text: '說到一半'}); window.__asr('crash'); });
+  await expect(crash.page.locator('#micStatus')).toHaveText('收音中・Whisper');
+  await expect(crash.page.locator('#captions p')).toHaveText('說到一半');  // nothing heard is lost
+});
+
+test('a brief room disconnect does not stop recognition on this computer; missed captions are sent afterwards', async t => {
+  const {page} = await fixture(t, context => localSite(context)); await hostRoom(page);
+  await page.locator('#start').click();
+  await expect(page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+  await page.evaluate(() => { window.__socket.close(4000, 'test-disconnect'); });
+  await expect(page.locator('#message')).toContainText('收音繼續');
+  await page.evaluate(() => window.__asr({type: 'final', text: '斷線時說的話'}));
+  await expect(page.locator('#captions p')).toHaveText('斷線時說的話');
+  await expect(page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+  await expect(page.locator('#message')).toContainText('已補上 1 句字幕');
+});
+
+test('a phone uses Whisper, not the large on-device model', async t => {
+  const {page} = await fixture(t, async context => {
+    await localSite(context, {whisper: true});
+    await context.addInitScript(() => Object.defineProperty(navigator, 'userAgent', {value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'}));
+  });
+  await expect(page.locator('#engine')).toHaveValue('whisper');
+  await expect(page.locator('#device')).toBeHidden();
+});
+
+test('a participant sees captions fill the screen, scripture set apart, dark theme kept, and can leave', async t => {
+  const {context, page: host} = await fixture(t); await hostRoom(host); await start(host);
+  await host.locator('#copyLink').click();
+  const viewer = await context.newPage(); await viewer.setViewportSize({width: 390, height: 844});
+  await viewer.goto(await host.evaluate(() => window.__copied));
+  await expect(viewer.locator('.intro')).toBeHidden(); await expect(viewer.locator('.controls')).toBeHidden();
+  await host.evaluate(() => { for (let i = 0; i < 12; i++) window.__speech.emit('這是比較長的一句聚會字幕，用來填滿手機的畫面。'); });
+  await host.evaluate(() => { window.__speech.emit('使我們在愛裏，成為聖別。（弗一4）'); window.__speech.emit('他們有五個人（很多）'); });
+  await expect(viewer.locator('#captions .verse')).toHaveText('使我們在愛裏，成為聖別。（弗一4）');
+  await expect(viewer.locator('.verseRef')).toHaveText('（弗一4）');
+  await host.evaluate(() => window.__speech.emit('暫定的字幕變成好幾行的時候，最後一句確定的字幕仍然要完整看得到。', false));
+  await expect(viewer.locator('#interim')).toContainText('暫定的字幕');
+  await expect.poll(() => viewer.locator('#captions').evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThan(2);
+  assert.ok(await viewer.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'no page scrolling');
+  await viewer.locator('#theme').click(); await viewer.reload();
+  await expect(viewer.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await viewer.locator('#leaveRoom').click();
+  await expect(viewer.locator('.controls')).toBeVisible(); await expect(viewer.locator('#status')).toHaveText('個人模式');
 });
 
 test('built-in church terms can be viewed in the settings, read-only', async t => {

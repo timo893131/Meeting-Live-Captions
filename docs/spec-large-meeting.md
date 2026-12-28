@@ -1,5 +1,7 @@
 # 開發規格：大型聚會最高準確度字幕
 
+> 2026-12-28：M3–M6 暫停，主線改為 [plan-2027-01.md](plan-2027-01.md)。M1、M2 已上線，仍有效。
+
 版本 2026-11-16。給新對話執行用；狀態與進度記在 [tasks/2026-11-16-large-meeting-accuracy.md](tasks/2026-11-16-large-meeting-accuracy.md)。
 先讀 [handoff.md](handoff.md)，再讀本檔；每個里程碑開始時依 AGENTS.md 載入對應 Skill。
 

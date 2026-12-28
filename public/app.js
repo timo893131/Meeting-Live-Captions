@@ -4,7 +4,8 @@ import {parseOutline, correctionOptions, splitMessages} from '/outline.js';
 import {preparePassages, alignCaption} from '/verse-align.js';
 import {BIBLE_BOOKS, CORE_TERMS, LIFE_STUDY_TERMS, BIBLE_NAMES} from '/church-terms.js';
 import {ALWAYS_CORRECTED} from '/always-corrected.js';
-import {RATE, createSegmenter, startMicrophoneChunks, encodeWav, createOrderedQueue} from '/speech-chunker.js';
+import {RATE, createSegmenter, startMicrophone, startMicrophoneChunks, encodeWav, createOrderedQueue} from '/speech-chunker.js';
+import {MAX_BACKLOG, TOO_SLOW, createLocalAsr, fetchManifest, isHandheld} from '/local-asr.js';
 
 const $ = id => document.getElementById(id);
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -19,6 +20,10 @@ let micState = 'idle', wakeLock = null, wakePending = false;
 // available it runs alongside as an instant grey preview; it also takes over if Whisper is unavailable.
 let serverSpeech = false, serverVerses = false, whisper = null;
 const usingWhisper = () => serverSpeech && $('engine').value === 'whisper' && !fileSource;
+// Recognition on this computer (local-asr.js): the default on computers. Audio stays here; Whisper, then Chrome, take over.
+let localAsr = null, localManifest = null, local = null, preparing = null;
+const localSpeech = () => localManifest !== null && !isHandheld();
+const usingLocal = () => localSpeech() && $('engine').value === 'local';
 // Audio-file test: the file plays into a Web Audio stream (not the speakers) whose track is recognized.
 let fileSource = null;
 const FILE_RETRIES = 8;
@@ -69,8 +74,12 @@ function updateUI() {
   $('start').hidden = $('stop').hidden = mode === 'viewer';
   $('micStatus').hidden = mode === 'viewer';
   $('fileTest').hidden = mode !== 'personal';
-  $('start').disabled = busy || wantsAudio || (!SpeechRecognition && !serverSpeech) || (mode === 'host' && roomState !== 'ready');
-  $('engine').disabled = wantsAudio || !serverSpeech;
+  $('start').disabled = busy || wantsAudio || (!SpeechRecognition && !serverSpeech && !localSpeech()) || (mode === 'host' && roomState !== 'ready');
+  $('engine').disabled = wantsAudio || (!serverSpeech && !localSpeech());
+  $('device').hidden = mode === 'viewer' || !usingLocal();
+  $('checkDevice').disabled = wantsAudio || preparing !== null;
+  $('leaveRoom').hidden = mode !== 'viewer' || !room;
+  document.body.classList.toggle('in-room', mode === 'viewer' && room !== null && roomState !== 'closed' && $('joinPanel').hidden);
   $('stop').disabled = !wantsAudio;
   $('language').disabled = wantsAudio;
   $('joinButton').disabled = busy || roomState === 'connecting';
@@ -86,7 +95,8 @@ function updateUI() {
   badge('status', ...(states[roomState] || states.none));
   const micStates = {
     idle: ['尚未收音', 'neutral'], starting: ['正在啟動麥克風', 'warning'],
-    active: [whisper ? '收音中・Whisper' : wantsAudio && serverSpeech ? '收音中・Chrome' : '收音中', 'active'], restarting: ['正在恢復收音', 'warning'], error: ['收音已停止', 'error']
+    preparing: ['正在準備辨識', 'warning'],
+    active: [local ? '收音中・這台電腦' : whisper ? '收音中・Whisper' : wantsAudio && serverSpeech ? '收音中・Chrome' : '收音中', 'active'], restarting: ['正在恢復收音', 'warning'], error: ['收音已停止', 'error']
   };
   badge('micStatus', ...micStates[micState]);
   void syncWakeLock();
@@ -127,9 +137,10 @@ async function request(path, options = {}) {
   } finally { clearTimeout(timer); }
 }
 
+let lastTop = 0;
 function showLatest() {
   following = true; unread = 0;
-  $('captions').scrollTop = $('captions').scrollHeight;
+  $('captions').scrollTop = $('captions').scrollHeight; lastTop = $('captions').scrollTop;
   $('latest').hidden = true;
 }
 function updateLatest() {
@@ -141,13 +152,21 @@ function placeholder() {
   p.textContent = mode === 'viewer' ? '加入房間後，字幕會在這裡顯示。' : '準備好了，按下「開始收音」。';
   $('captions').replaceChildren(p);
 }
+// A caption that ends with a verse reference, e.g. 「…（弗一4）」, is set apart as scripture.
+const VERSE = /^(.+)(（\p{Script=Han}{1,3}[一二三四五六七八九十百〇]*\d+(?:[～~、,，-]\d+)*）)$/su;
+function captionLine(p, entry) {
+  const verse = entry.text.match(VERSE);
+  p.dataset.id = entry.id || ''; p.classList.toggle('verse', Boolean(verse));
+  if (!verse) { p.textContent = entry.text; return p; }
+  const ref = document.createElement('span'); ref.className = 'verseRef'; ref.textContent = verse[2];
+  p.replaceChildren(verse[1], ref); return p;
+}
 function addEntry(entry) {
   if (!entry || typeof entry.text !== 'string' || (entry.id && entries.some(old => old.id === entry.id))) return;
   const root = $('captions'), follow = following;
   root.querySelector('.placeholder')?.remove();
   entries.push(entry);
-  const p = document.createElement('p'); p.textContent = entry.text; p.dataset.id = entry.id || '';
-  root.append(p);
+  root.append(captionLine(document.createElement('p'), entry));
   if (entries.length > 200) {
     entries.shift();
     const first = root.firstElementChild;
@@ -168,7 +187,7 @@ function setHistory(history = []) {
   root.setAttribute('aria-live', 'off');
   const nodes = entries.map(entry => {
     const p = oldNodes.get(entry.id) || document.createElement('p');
-    p.textContent = entry.text; p.dataset.id = entry.id || ''; return p;
+    return captionLine(p, entry);
   });
   root.replaceChildren(...nodes);
   if (!entries.length) placeholder();
@@ -182,21 +201,42 @@ function setHistory(history = []) {
 }
 $('captions').addEventListener('scroll', () => {
   const root = $('captions');
-  following = root.scrollHeight - root.scrollTop - root.clientHeight < 64;
+  // Only scrolling up stops following; the box may also shrink under a caption that was just added.
+  if (root.scrollHeight - root.scrollTop - root.clientHeight < 64) following = true;
+  else if (root.scrollTop < lastTop) following = false;
+  lastTop = root.scrollTop;
   if (following) unread = 0;
   updateLatest();
 });
 $('latest').onclick = showLatest;
+// The unfinished line below grows and shrinks; keep the newest finished caption in view.
+new ResizeObserver(() => { if (following) showLatest(); }).observe($('captions'));
 
+// Recognition on this computer needs no network: captions finished while the room is reconnecting are sent afterwards.
+let unsent = [];
+function sendUnsent() {
+  const lines = unsent; unsent = [];
+  for (const text of lines) sendCaption(text, true);
+  return lines.length;
+}
 function sendCaption(text, final) {
   if (mode === 'host') {
-    if (roomState !== 'ready' || socket?.readyState !== WebSocket.OPEN) return;
+    if (roomState !== 'ready' || socket?.readyState !== WebSocket.OPEN) {
+      if (local && final) unsent.push(text);  // kept while the room reconnects
+      setInterim(local && !final ? text : ''); return;
+    }
     socket.send(JSON.stringify({type: 'caption', text, final}));
   } else if (final) addEntry({id: crypto.randomUUID(), text, time: Date.now()});
   setInterim(final ? '' : text);
 }
 function stopAudio({discard = false, error = false} = {}) {
   wantsAudio = false;
+  if (local) {  // the last words are still recognized and shown, unless the captions are being discarded
+    const state = local; local = null;
+    state.capture?.stop();
+    if (discard) state.session?.cancel(); else void state.session?.finish();
+  }
+  if (discard) unsent = [];
   if (whisper) {  // the last chunk is still recognized and shown, unless the captions are being discarded
     const state = whisper; whisper = null;
     if (discard) state.discarded = true;
@@ -396,6 +436,88 @@ function beginRecognition(run) {
     message(usingFile ? '此 Chrome 版本無法辨識音檔，請更新到桌面版 Chrome 133 以上。' : '無法啟動語音辨識，請確認麥克風權限後再試。');
   }
 }
+/** Terms the recognizer should listen for: this meeting's first, then the built-in church terms. */
+async function recognizerTerms() {
+  await loadPinyinData();  // the outline parser needs its word list
+  const outline = currentOutline(), value = $('glossary').value;
+  return [...parseTerms(value), ...parseGlossary(value).map(pair => pair[1]), ...(outline?.terms || []), ...(outline?.known || []), ...DEFAULT_TERMS];
+}
+const megabytes = bytes => Math.round(bytes / 1048576);
+function deviceStatus(text, tone = 'neutral') { $('deviceStatus').textContent = text; $('device').dataset.tone = tone; }
+/** Loads the recognizer (first time: download) and measures this computer. Returns seconds of computing per second of audio. */
+function prepareLocal() {
+  preparing ||= (async () => {
+    localAsr ||= createLocalAsr(localManifest);
+    if (localAsr.speed === null) deviceStatus('正在載入辨識引擎…', 'busy');
+    updateUI();
+    try {
+      const speed = await localAsr.load(await recognizerTerms(), (loaded, total) => {
+        $('deviceProgress').hidden = loaded >= total; $('deviceProgress').value = loaded / total;
+        deviceStatus(loaded < total ? `正在準備辨識引擎 ${megabytes(loaded)}／${megabytes(total)} MB（只有第一次需要下載）` : '下載完成，正在啟動並測速…', 'busy');
+      });
+      const times = (1 / speed).toFixed(1);
+      if (speed > TOO_SLOW) deviceStatus(`這台裝置太慢（只有即時的 ${times} 倍），會改用雲端辨識。`, 'warning');
+      else {
+        deviceStatus(speed > TOO_SLOW / 2 ? `可以使用，但餘裕不多（即時的 ${times} 倍）。聚會時請關閉其他程式並接上電源。` : `已就緒：這台電腦的辨識速度是即時的 ${times} 倍。`, 'ready');
+        try { localStorage.setItem('localAsrReady', localManifest.version); } catch {}
+      }
+      return speed;
+    } catch (error) { deviceStatus('辨識引擎無法啟動，會改用其他辨識方式。', 'warning'); throw error; }
+    finally { $('deviceProgress').hidden = true; preparing = null; updateUI(); }
+  })();
+  return preparing;
+}
+const nextEngine = () => serverSpeech ? 'whisper' : SpeechRecognition ? 'chrome' : null;
+/** Recognition on this computer is not possible (any more): keep captioning with Whisper or Chrome. */
+function leaveLocal(state, reason) {
+  if (local !== state) return;
+  local = null; state.capture?.stop();
+  if (state.preview) sendCaption(state.preview, true);  // keep what was heard
+  state.session?.cancel();
+  const next = nextEngine();
+  if (state.file || !next) { stopAudio({error: true}); return message(`${reason}，字幕已停止；已完成的字幕仍保留。`); }
+  $('engine').value = next; showEngineHint(); updateUI();
+  message(`${reason}，已改用${next === 'whisper' ? '雲端 Whisper' : ' Chrome 即時辨識'}繼續字幕。`, 'info');
+  micState = 'starting'; updateUI();
+  if (next === 'whisper') void startWhisper(speechGeneration); else beginRecognition(speechGeneration);
+}
+function beginLocalSession(state) {
+  state.session = localAsr.begin({
+    onPartial(text) { if (local !== state) return; state.preview = correctCaption(text, captionCorrection()); sendCaption(state.preview, false); },
+    onFinal(text) { state.preview = ''; sendCaption(alignVerses(correctCaption(text, captionCorrection())), true); },
+    onError() { leaveLocal(state, '這台電腦的辨識引擎中斷'); }
+  });
+}
+async function startLocal(run) {
+  const state = {capture: null, session: null, preview: ''};
+  local = state; micState = 'preparing'; updateUI();
+  // Ask for the microphone at once, while the click still counts, and before a possibly long first download.
+  try {
+    state.capture = await startMicrophone(samples => {
+      if (local !== state || !state.session) return;
+      state.session.push(samples);
+      if (state.session.backlog > MAX_BACKLOG) leaveLocal(state, '這台電腦跟不上講話速度');
+    });
+  } catch (error) {
+    if (local !== state) return;
+    local = null; stopAudio({discard: true, error: true});
+    return message(error?.name === 'NotAllowedError' ? speechErrors['not-allowed'] : speechErrors['audio-capture']);
+  }
+  if (local !== state) { state.capture.stop(); return; }  // stopped while starting
+  watchMicrophone(state);
+  let speed;
+  try { speed = await prepareLocal(); } catch { return leaveLocal(state, '這台電腦無法啟動辨識引擎'); }
+  if (local !== state || run !== speechGeneration) return;
+  if (speed > TOO_SLOW) return leaveLocal(state, '這台電腦的速度不足');
+  beginLocalSession(state); micState = 'active'; updateUI();
+}
+/** An unplugged or switched-off microphone would otherwise look like silence. */
+function watchMicrophone(state) {
+  state.capture.stream.getAudioTracks()[0]?.addEventListener('ended', () => {
+    if (local !== state && whisper !== state) return;
+    stopAudio({error: true}); message('麥克風已中斷。請檢查連接，再按「開始收音」。');
+  });
+}
 function deliverWhisper(state, item) {
   if (state.discarded) return;
   if (item.text !== undefined) {
@@ -451,18 +573,19 @@ async function startWhisper(run) {
   }
   state.capture = capture;
   if (whisper !== state || run !== speechGeneration) { capture.stop(); return; }  // stopped while starting
+  watchMicrophone(state);
   micState = 'active'; updateUI();
   if (!state.noPreview) beginRecognition(run);
 }
 function startAudio() {
   if (wantsAudio || busy) return;
-  if (!SpeechRecognition && !usingWhisper()) return message('此瀏覽器不支援收音辨識，請使用桌面版 Chrome；仍可加入房間看字幕。');
+  if (!SpeechRecognition && !usingWhisper() && !usingLocal()) return message('此瀏覽器不支援收音辨識，請使用桌面版 Chrome；仍可加入房間看字幕。');
   if (!window.isSecureContext) return message('麥克風需要 HTTPS，請使用安全的網站網址。');
   if (mode === 'host' && roomState !== 'ready') return message('房間尚未連線，請等待連線完成。');
   message(); wantsAudio = true; shortEnds = 0; micState = 'starting';
   const run = ++speechGeneration;
   ensurePinyin(); updateUI();
-  if (usingWhisper()) void startWhisper(run); else beginRecognition(run);
+  if (usingLocal() && !fileSource) void startLocal(run); else if (usingWhisper()) void startWhisper(run); else beginRecognition(run);
 }
 
 function disconnect() {
@@ -483,7 +606,7 @@ function retryConnection() {
   if (!room || terminal) return;
   roomState = 'retrying';
   if (!navigator.onLine) {
-    updateUI(); message('網路已離線。連線恢復後會重新加入房間；房主需重新開始收音。', 'info'); return;
+    updateUI(); message(local ? '網路已離線。收音繼續，連線恢復後會補上這段字幕。' : '網路已離線。連線恢復後會重新加入房間；房主需重新開始收音。', 'info'); return;
   }
   if (retryCount >= MAX_RETRIES) {
     roomState = 'failed';
@@ -493,7 +616,7 @@ function retryConnection() {
   }
   const delay = Math.min(500 * 2 ** retryCount, 8000); retryCount++;
   updateUI();
-  message(mode === 'host' ? '房間連線中斷，已停止收音。重連完成後請重新開始收音。' : '連線中斷，正在重新加入房間，字幕歷史會保留。', 'info');
+  message(local ? '房間連線中斷，正在重連。收音繼續，恢復後會補上這段字幕。' : mode === 'host' ? '房間連線中斷，已停止收音。重連完成後請重新開始收音。' : '連線中斷，正在重新加入房間，字幕歷史會保留。', 'info');
   reconnectTimer = setTimeout(connectRoom, delay);
 }
 function connectRoom() {
@@ -520,7 +643,8 @@ function connectRoom() {
       setHistory(Array.isArray(msg.history) ? msg.history : []); setInterim(msg.interim || '');
       saveSession(); updateUI();
       if (role === 'host') ensureVerses();
-      message(wasRetry && role === 'host' ? '房間已重新連線，請按「開始收音」繼續廣播。' : '', 'info');
+      const recovered = role === 'host' ? sendUnsent() : 0;
+      message(!wasRetry || role !== 'host' ? '' : local ? `房間已重新連線${recovered ? `，已補上 ${recovered} 句字幕` : ''}。` : '房間已重新連線，請按「開始收音」繼續廣播。', 'info');
       if (mode === 'viewer') $('joinPanel').hidden = true;
     }
     if (msg.type === 'final') { addEntry(msg.entry); setInterim(); }
@@ -537,8 +661,10 @@ function connectRoom() {
   };
   ws.onclose = event => {
     if (!current()) return;
-    clearTimeout(handshakeTimer); stopAudio({discard: true});
-    if (!timedOut && (event.code === 1008 || event.code === 1000)) {
+    clearTimeout(handshakeTimer);
+    const ended = !timedOut && (event.code === 1008 || event.code === 1000);
+    if (!local || ended) stopAudio({discard: true});
+    if (ended) {
       terminal = true; roomState = 'failed'; clearSession();
       if (mode === 'viewer') $('joinPanel').hidden = false;
       updateUI(); message(event.reason || '房間已結束或無法加入。請向房主確認房間代碼與密碼。'); return;
@@ -597,9 +723,9 @@ for (const id of ['personal', 'host', 'viewer']) $(id).onclick = () => selectMod
 $('start').onclick = startAudio;
 
 const clock = seconds => Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '--:--';
-// Audio-file test with Whisper: decode the whole file at 16 kHz, cut it at pauses like the live microphone, and
+// Audio-file test: decode the whole file at 16 kHz. With Whisper, cut it at pauses like the live microphone, and
 // send the chunks a few at a time (much faster than playing it in real time).
-async function whisperFileTest(file) {
+async function decodeFile(file) {
   $('testAudio').value = ''; message('正在讀取音檔…', 'info');
   let samples;
   try {
@@ -610,7 +736,12 @@ async function whisperFileTest(file) {
       for (let i = 0; i < samples.length; i++) samples[i] += channel[i];
     }
     if (decoded.numberOfChannels > 1) for (let i = 0; i < samples.length; i++) samples[i] /= decoded.numberOfChannels;
-  } catch { return message('無法讀取這個音檔，請改用 mp3、m4a 或 wav。'); }
+  } catch { message('無法讀取這個音檔，請改用 mp3、m4a 或 wav。'); return null; }
+  return samples;
+}
+async function whisperFileTest(file) {
+  let samples = await decodeFile(file);
+  if (!samples) return;
   const segmenter = createSegmenter(), chunks = [...segmenter.push(samples), ...segmenter.flush()];
   samples = null;
   if (!chunks.length) return message('音檔裡沒有偵測到說話聲。');
@@ -630,11 +761,32 @@ async function whisperFileTest(file) {
   $('fileProgress').hidden = true;
   if (whisper === state) { stopAudio(); message(`音檔辨識完成（Whisper，${chunks.length} 段），可以按「下載字幕」。`, 'success'); }
 }
+// Audio-file test on this computer: as fast as it can recognize, through the same path as the live microphone.
+async function localFileTest(file) {
+  const samples = await decodeFile(file);
+  if (!samples) return;
+  const state = {capture: null, session: null, preview: '', file: true}, total = samples.length / RATE;
+  message(); wantsAudio = true; local = state; micState = 'preparing'; updateUI();
+  try { await prepareLocal(); } catch { return leaveLocal(state, '這台電腦無法啟動辨識引擎'); }
+  if (local !== state) return;
+  beginLocalSession(state); micState = 'active'; updateUI(); $('fileProgress').hidden = false;
+  const step = RATE / 10;
+  for (let at = 0; at < samples.length && local === state; at += step) {
+    state.session.push(samples.slice(at, at + step));
+    if (at % RATE === 0) $('fileProgress').textContent = `音檔辨識中：${clock(at / RATE)} / ${clock(total)}`;
+    while (local === state && state.session.backlog > 3) await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  $('fileProgress').hidden = true;
+  if (local !== state) return;
+  await state.session.finish();
+  if (local === state) { stopAudio(); message('音檔辨識完成，可以按「下載字幕」。', 'success'); }
+}
 $('testAudio').onchange = async () => {
   const file = $('testAudio').files[0];
   if (!file) return;
   if (mode !== 'personal') { $('testAudio').value = ''; return message('音檔測試只能在個人模式使用。'); }
   if (wantsAudio || busy) { $('testAudio').value = ''; return message('請先停止收音，再選擇音檔。'); }
+  if (usingLocal()) return localFileTest(file);
   if (serverSpeech && $('engine').value === 'whisper') return whisperFileTest(file);
   if (!SpeechRecognition) { $('testAudio').value = ''; return message('此瀏覽器不支援語音辨識，請使用桌面版 Chrome 133 以上。'); }
   const audio = new Audio(URL.createObjectURL(file)), context = new AudioContext();
@@ -706,13 +858,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && room && !terminal && roomState !== 'ready' && roomState !== 'connecting') { retryCount = 0; connectRoom(); }
 });
 window.addEventListener('offline', () => {
-  stopAudio({discard: true});
+  if (!local) stopAudio({discard: true});
   if (room) { disconnect(); roomState = 'retrying'; updateUI(); }
-  message('網路已離線。請確認連線後再開始收音。', 'info');
+  message(!local ? '網路已離線。請確認連線後再開始收音。' : room ? '網路已離線。收音繼續，連線恢復後會補上這段字幕。' : '網路已離線；這台電腦的辨識不受影響。', 'info');
 });
 window.addEventListener('online', () => {
   if (room && !terminal) { retryCount = 0; connectRoom(); }
-  else message('網路已恢復，可重新開始收音。', 'info');
+  else message(local ? '' : '網路已恢復，可重新開始收音。', 'info');
 });
 
 function applyFontSize(value) {
@@ -747,7 +899,26 @@ $('builtinTerms').ontoggle = () => {
     $('builtinList').append(heading, body);
   }
 };
-$('engine').onchange = () => { try { localStorage.setItem('speechEngine', $('engine').value); } catch {} updateUI(); };
+const engineHints = {
+  local: '字幕約 1–2 秒出現，沒有時數限制，聲音不離開這台電腦。第一次使用需下載約 170 MB；電腦太慢時會自動改用雲端 Whisper。',
+  whisper: '在 Cloudflare 上辨識，較慢的電腦也能用；用 Chrome 時，正在說的話會先以淡色預覽。免費額度每天約 3.5 小時，用完會自動改用 Chrome。',
+  chrome: '由 Chrome 的語音服務即時辨識，教會專名較容易聽錯。'
+};
+function showEngineHint() { $('engineHint').textContent = engineHints[$('engine').value]; }
+$('engine').onchange = () => { try { localStorage.setItem('speechEngine', $('engine').value); } catch {} showEngineHint(); updateUI(); };
+$('checkDevice').onclick = () => { void prepareLocal().catch(() => {}); };
+$('leaveRoom').onclick = () => { resetRoom(); mode = 'personal'; following = true; unread = 0; setHistory([]); message(); updateUI(); };
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  $('theme').setAttribute('aria-pressed', String(dark)); $('theme').textContent = dark ? '淺色' : '深色';
+}
+$('theme').onclick = () => {
+  const dark = document.documentElement.dataset.theme !== 'dark'; setTheme(dark);
+  try { localStorage.setItem('captionTheme', dark ? 'dark' : 'light'); } catch {}
+};
+try { setTheme(localStorage.getItem('captionTheme') === 'dark'); } catch {}
+const changeFont = by => { $('fontSize').value = String(Number($('fontSize').value) + by); $('fontSize').oninput(); if (following) showLatest(); };
+$('fontDown').onclick = () => changeFont(-4); $('fontUp').onclick = () => changeFont(4);
 $('phonetic').onchange = () => {
   try { localStorage.setItem('phoneticCorrection', $('phonetic').checked ? 'on' : 'off'); } catch {}
   if (wantsAudio) ensurePinyin();
@@ -756,7 +927,6 @@ let savedGlossary;
 try {
   savedGlossary = localStorage.getItem('churchGlossary'); applyFontSize(localStorage.getItem('captionFontSize'));
   $('phonetic').checked = localStorage.getItem('phoneticCorrection') !== 'off';
-  if (localStorage.getItem('speechEngine') === 'chrome') $('engine').value = 'chrome';
 } catch {}
 // A box saved unchanged with the earlier default pairs counts as never edited: it starts empty like everyone's.
 const oldDefault = defaultGlossary.map(pair => pair.join('=')).join('\n');
@@ -877,16 +1047,20 @@ try {
 } catch {}
 if ($('outline').value.trim()) showOutlineSummary(); else $('outlineSummary').textContent = '未輸入綱要。';
 
-async function checkServerSpeech() {
-  try {
-    const health = await (await request('/api/health')).json();
-    serverSpeech = health.transcribe === true; serverVerses = health.verses === true;
-  } catch { serverSpeech = false; serverVerses = false; }
-  $('engine').querySelector('[value=whisper]').disabled = !serverSpeech;
-  if (!serverSpeech) { $('engine').value = 'chrome'; $('engineHint').textContent = '此網站目前只提供 Chrome 即時辨識。'; }
+async function checkEngines() {
+  const [health, manifest] = await Promise.all([request('/api/health').then(response => response.json()).catch(() => ({})), fetchManifest()]);
+  serverSpeech = health.transcribe === true; serverVerses = health.verses === true; localManifest = manifest;
+  let saved = null, ready = null;
+  try { saved = localStorage.getItem('speechEngine'); ready = localStorage.getItem('localAsrReady'); } catch {}
+  const available = {local: localSpeech(), whisper: serverSpeech, chrome: true};
+  for (const [name, usable] of Object.entries(available)) $('engine').querySelector(`[value=${name}]`).disabled = !usable;
+  $('engine').value = available[saved] ? saved : available.local && !(navigator.deviceMemory < 4) ? 'local' : serverSpeech ? 'whisper' : 'chrome';
+  showEngineHint();
+  if (!serverSpeech && !available.local) $('engineHint').textContent = '此網站目前只提供 Chrome 即時辨識。';
+  deviceStatus(ready === manifest?.version ? '這台電腦檢查過，可以使用。' : '第一次使用請先檢查這台電腦（下載約 170 MB，請用 Wi-Fi）。');
 }
 async function initialize() {
-  await checkServerSpeech();
+  await checkEngines();
   const queryRoom = new URLSearchParams(location.search).get('room');
   const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
   const saved = readSession();
@@ -909,6 +1083,6 @@ async function initialize() {
   } else { clearSession(); }
   if (!entries.length) placeholder();
   updateUI();
-  if (!SpeechRecognition && !serverSpeech && mode !== 'viewer') message('此瀏覽器不支援收音辨識，請使用桌面版 Chrome；仍可加入房間看字幕。', 'info');
+  if (!SpeechRecognition && !serverSpeech && !localSpeech() && mode !== 'viewer') message('此瀏覽器不支援收音辨識，請使用桌面版 Chrome；仍可加入房間看字幕。', 'info');
 }
 void initialize();

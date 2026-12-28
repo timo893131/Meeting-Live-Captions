@@ -6,7 +6,8 @@ import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-export function createApp() {
+const ASR_ASSETS=path.join(path.dirname(fileURLToPath(import.meta.url)),'.asr-assets');
+export function createApp({asr=ASR_ASSETS}={}) {
   const app = express();
   const server = createServer(app);
   const wss = new WebSocketServer({ server, maxPayload: 16384 });
@@ -57,6 +58,8 @@ export function createApp() {
     res.type('png').send(await QRCode.toBuffer(url.toString(),{width:300,margin:2}));
   });
   app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'public')));
+  // In-browser recognizer, present after `npm run prepare:asr`; without it the page offers the other engines.
+  if(asr) app.use('/asr',express.static(asr,{dotfiles:'allow'}));
   app.get('/glossary.js', (req,res) => res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)),'glossary.js')));
   wss.on('connection',(ws,req) => {
     let joined=null, role=null;
