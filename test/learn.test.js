@@ -45,3 +45,8 @@ test('a learned pair also corrects what the same-sound step produced, and its wo
   assert.deepEqual(learnedOptions([['介紹', '接受'], ['羅雅', '挪亞'], ['孟哲', '孟喆'], ['夜蘇', '耶穌']], {known: DEFAULT_TERMS, common, nearSkip: NEAR_SKIP}),
     {terms: ['孟喆'], nearTerms: ['挪亞']});
 });
+test('other translations\' spellings become the Recovery Version\'s; the host can undo it', () => {
+  assert.equal(correctCaptionText('諾亞方舟', {glossary: [], terms: DEFAULT_TERMS}).text, '挪亞方舟');
+  assert.equal(correctCaptionText('諾亞方舟', {glossary: [], terms: DEFAULT_TERMS, phonetic: false}).text, '諾亞方舟');
+  assert.equal(correctCaptionText('諾亞方舟', {glossary: [['挪亞', '諾亞']], terms: DEFAULT_TERMS}).text, '諾亞方舟');
+});

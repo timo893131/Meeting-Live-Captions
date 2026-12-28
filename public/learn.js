@@ -2,16 +2,18 @@
 // "heard=correct" lines of the glossary box, so the same mishearing is corrected by itself from then on.
 import {correctText} from '../glossary.js';
 import {phoneticCorrect} from './phonetic.js';
+import {OTHER_SPELLINGS} from './always-corrected.js';
 
+const SPELLINGS = Object.entries(OTHER_SPELLINGS);
 const MAX_CHARS = 400, MAX_WORD = 12;
 
 /** Every correction a caption goes through (app.js and scripts/apply-corrections.mjs). */
 export function correctCaptionText(text, {glossary, terms, options = {}, phonetic = true}) {
   const exact = correctText(text, glossary);
   if (!phonetic) return {text: exact, changes: []};
-  const result = phoneticCorrect(exact, terms, options);
-  // The host fixes what the screen showed, which may itself come from the same-sound step: check the pairs once more.
-  return result.changes.length ? {...result, text: correctText(result.text, glossary)} : result;
+  const result = phoneticCorrect(correctText(exact, SPELLINGS), terms, options);
+  // The host fixes what the screen showed, which may itself come from the steps above: check the pairs once more.
+  return result.text !== exact ? {...result, text: correctText(result.text, glossary)} : result;
 }
 
 /** Correct words of the glossary pairs also count as terms: built-in ones may match near sounds too (like an

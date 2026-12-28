@@ -305,9 +305,10 @@ test('built-in church terms can be viewed in the settings, read-only', async t =
   const {page} = await fixture(t);
   await page.locator('#settings > summary').click();
   await page.locator('#builtinTerms > summary').click();
-  await expect(page.locator('.termGroup')).toHaveText([/^聖經書卷（66）$/, /^教會專名/, /^生命讀經常用專名/, /^一般詞一律校正/, /^聖經人名地名/]);
+  await expect(page.locator('.termGroup')).toHaveText([/^聖經書卷（66）$/, /^教會專名/, /^生命讀經常用專名/, /^一般詞一律校正/, /^其他譯名一律校正/, /^聖經人名地名/]);
   await expect(page.locator('#builtinList')).toContainText('神的經綸');
   await expect(page.locator('#builtinList')).toContainText('西安→錫安');
+  await expect(page.locator('#builtinList')).toContainText('諾亞→挪亞');
   await expect(page.locator('#glossary')).not.toHaveValue(/神的經綸/);  // the glossary box stays the host's own list
 });
 

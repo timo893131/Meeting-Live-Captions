@@ -4,7 +4,7 @@ import {DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/ph
 import {parseOutline, correctionOptions, splitMessages} from '/outline.js';
 import {preparePassages, alignCaption} from '/verse-align.js';
 import {BIBLE_BOOKS, CORE_TERMS, LIFE_STUDY_TERMS, BIBLE_NAMES} from '/church-terms.js';
-import {ALWAYS_CORRECTED} from '/always-corrected.js';
+import {ALWAYS_CORRECTED, OTHER_SPELLINGS} from '/always-corrected.js';
 import {RATE, createSegmenter, startMicrophone, startMicrophoneChunks, encodeWav, createOrderedQueue} from '/speech-chunker.js';
 import {MAX_BACKLOG, TOO_SLOW, createLocalAsr, fetchManifest, isHandheld} from '/local-asr.js';
 
@@ -964,6 +964,7 @@ $('builtinTerms').ontoggle = () => {
   const groups = [
     ['聖經書卷', BIBLE_BOOKS], ['教會專名', CORE_TERMS], ['生命讀經常用專名', LIFE_STUDY_TERMS],
     ['一般詞一律校正', Object.entries(ALWAYS_CORRECTED).map(([heard, term]) => `${heard}→${term}`)],
+    ['其他譯名一律校正', Object.entries(OTHER_SPELLINGS).map(([heard, term]) => `${heard}→${term}`)],
     ['聖經人名地名', BIBLE_NAMES]
   ];
   for (const [title, list] of groups) {
