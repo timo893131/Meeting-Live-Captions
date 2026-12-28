@@ -24,7 +24,13 @@ test('room authentication, live captions, history, QR and closure', {timeout:150
  host.ws.send(JSON.stringify({type:'caption',text:'平安',final:false}));assert.equal((await viewer.next('interim')).text,'平安');
  viewer.ws.send(JSON.stringify({type:'caption',text:'unauthorized',final:true}));
  host.ws.send(JSON.stringify({type:'caption',text:'耶穌基督的恩典',final:true}));assert.equal((await viewer.next('final')).entry.text,'耶穌基督的恩典');
- const late=await open({password:room.password});assert.deepEqual((await late.next('ready')).history.map(e=>e.text),['耶穌基督的恩典']);
+ // The host may fix a finished caption; viewers may not, and unknown ids are ignored.
+ const fixed=(await host.next('final')).entry;
+ viewer.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'unauthorized'}));
+ host.ws.send(JSON.stringify({type:'edit',id:'missing',text:'無此字幕'}));host.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'  '}));
+ host.ws.send(JSON.stringify({type:'edit',id:fixed.id,text:'耶穌基督的恩典。'}));
+ assert.deepEqual((await viewer.next('edit')).entry,{...fixed,text:'耶穌基督的恩典。'});
+ const late=await open({password:room.password});assert.deepEqual((await late.next('ready')).history.map(e=>e.text),['耶穌基督的恩典。']);
  const invited=await open({invite:room.viewerToken});assert.equal((await invited.next('ready')).history.length,1);
  assert.equal((await fetch(base+'/api/qr?room='+room.id)).status,403);
  const qr=await fetch(base+'/api/qr?room='+room.id,{headers:{Authorization:'Bearer '+room.hostToken}});assert.equal(qr.headers.get('content-type'),'image/png');assert.equal(Buffer.from(await qr.arrayBuffer()).subarray(1,4).toString(),'PNG');

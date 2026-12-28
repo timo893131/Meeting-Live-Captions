@@ -58,6 +58,19 @@ button:disabled { opacity: .55; cursor: default; }
 #captions .placeholder { margin: auto 0; }
 #captions .verse { background: var(--soft); border-radius: 12px; padding: .5em .7em; }
 .verseRef { color: var(--muted); font-size: .72em; white-space: nowrap; }
+.fix { font-size: 14px; line-height: 1; padding: 0 12px; min-height: 36px; margin-left: 10px; vertical-align: middle; color: var(--muted); }
+.fix::before { content: "改"; }
+.focus-view .fix { display: none; }
+dialog { width: min(560px, calc(100vw - 24px)); color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+dialog::backdrop { background: #0d1a2780; }
+dialog form { max-width: none; }
+dialog h2 { margin-top: 0; }
+#fixText { font-family: inherit; font-size: 20px; line-height: 1.6; }
+.learned { display: grid; gap: 10px; background: var(--soft); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; }
+.learned .check { align-items: flex-start; gap: 9px; color: var(--text); line-height: 1.6; }
+.learned input { flex-shrink: 0; margin: 2px 0 0; }
+.fixError { color: #9c303c; font-size: 14px; }
+[data-theme=dark] .fixError { color: #ffa9b3; }
 .placeholder { color: var(--muted); font-size: 20px; padding: 12px 0; }
 .latest { position: absolute; bottom: 12px; right: 12px; background: #205e9b; color: white; box-shadow: 0 4px 15px #16416a26; font-size: 14px; }
 .interimArea { padding: 0 4px; margin: 0 0 14px; min-height: calc(var(--caption-size) * 1.6 + 22px); }

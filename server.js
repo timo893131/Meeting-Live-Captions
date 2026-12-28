@@ -82,6 +82,11 @@ export function createApp({asr=ASR_ASSETS}={}) {
         broadcast(room,{type:'presence',hostOnline:!!room.host}); return;
       }
       if (role !== 'host' || joined.host !== ws) return;
+      if (msg.type === 'edit' && typeof msg.id === 'string' && typeof msg.text === 'string' && msg.text.trim() && msg.text.length <= 8000 && !limited('caption:'+joined.hostToken,600)) {
+        const entry=joined.history.find(old=>old.id===msg.id);
+        if(entry) {entry.text=msg.text; broadcast(joined,{type:'edit',entry});}
+        return;
+      }
       if (msg.type === 'caption' && typeof msg.text === 'string' && msg.text.length <= 8000 && !limited('caption:'+joined.hostToken,600)) {
         if (msg.final === true) {
           const entry={text:msg.text,time:Date.now(),id:randomBytes(8).toString('hex')};

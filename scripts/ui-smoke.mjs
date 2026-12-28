@@ -262,6 +262,45 @@ test('a participant sees captions fill the screen, scripture set apart, dark the
   await expect(viewer.locator('.controls')).toBeVisible(); await expect(viewer.locator('#status')).toHaveText('個人模式');
 });
 
+test('the host fixes a caption: every viewer sees it, the word is remembered and earlier lines follow', async t => {
+  const {context, page} = await fixture(t); await hostRoom(page);
+  await page.locator('#copyLink').click(); const link = await page.evaluate(() => window.__copied);
+  const viewer = await context.newPage(); await viewer.goto(link); await expect(viewer.locator('#status')).toHaveText('房間已連線');
+  await start(page);
+  await page.evaluate(() => { window.__speech.emit('羅雅造方舟'); window.__speech.emit('在羅雅的時代'); });
+  await expect(viewer.locator('#captions p')).toHaveText(['羅雅造方舟', '在羅雅的時代']);
+  await expect(viewer.locator('.fix')).toHaveCount(0);
+  await page.locator('#captions p').nth(1).getByRole('button', {name: '改正這句字幕'}).click();
+  await page.locator('#fixText').fill('在挪亞的時代');
+  await expect(page.locator('#fixLearned label')).toHaveText('以後聽到「羅雅」都改成「挪亞」');
+  await expect(page.locator('#fixLearned input')).toBeChecked();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#fixDialog')).toBeHidden();
+  await expect(viewer.locator('#captions p')).toHaveText(['挪亞造方舟', '在挪亞的時代']);
+  await expect(page.locator('#captions p')).toHaveText(['挪亞造方舟', '在挪亞的時代']);
+  await expect(page.locator('#message')).toContainText('並改正前面 1 句');
+  await page.evaluate(() => window.__speech.emit('羅雅是義人'));
+  await expect(viewer.locator('#captions p').last()).toHaveText('挪亞是義人');
+  await page.reload(); await expect(page.locator('#status')).toHaveText('房間已連線');
+  await expect(page.locator('#glossary')).toHaveValue('羅雅=挪亞');
+  await expect(page.locator('#captions p')).toHaveText(['挪亞造方舟', '在挪亞的時代', '挪亞是義人']);
+});
+
+test('fixing an everyday word is not remembered unless chosen; cancel and an empty line change nothing', async t => {
+  const {page} = await fixture(t); await start(page);
+  await page.evaluate(() => window.__speech.emit('把神介紹到裡面'));
+  const line = page.locator('#captions p').first();
+  await page.locator('.fix').click(); await page.locator('#fixText').fill('不存檔'); await page.keyboard.press('Escape');
+  await expect(line).toHaveText('把神介紹到裡面');
+  await page.locator('.fix').click(); await page.locator('#fixText').fill(' '); await page.locator('#fixForm .primary').click();
+  await expect(page.locator('#fixError')).toHaveText('字幕不能是空白。');
+  await page.locator('#fixText').fill('把神接受到裡面');
+  await expect(page.locator('#fixLearned input')).not.toBeChecked();
+  await expect(page.locator('#fixLearned label')).toContainText('也是常用詞');
+  await page.locator('#fixForm .primary').click();
+  await expect(line).toHaveText('把神接受到裡面'); await expect(page.locator('#glossary')).toHaveValue('');
+});
+
 test('built-in church terms can be viewed in the settings, read-only', async t => {
   const {page} = await fixture(t);
   await page.locator('#settings > summary').click();
