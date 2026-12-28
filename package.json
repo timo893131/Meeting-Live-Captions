@@ -11,6 +11,7 @@
     "dev": "node --watch server.js",
     "test": "node --test",
     "prepare:asr": "node scripts/prepare-asr.mjs",
+    "prepare:review": "node scripts/prepare-review.mjs",
     "build:assets": "node scripts/build-assets.mjs",
     "dev:cloudflare": "npm run build:assets && wrangler dev --local",
     "deploy": "npm run build:assets && wrangler deploy",
@@ -23,6 +24,7 @@
   },
   "dependencies": {
     "express": "^5.1.0",
+    "onnxruntime-web": "1.31.1",
     "opencc-js": "^1.4.2",
     "qrcode": "^1.5.4",
     "sherpa-onnx": "2.0.4",

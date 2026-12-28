@@ -101,32 +101,70 @@ function decode() {
 // Without a pause the recognizer starts a new sentence after MAX_SECONDS, possibly mid-word: the caption then ends at
 // the last punctuation mark and the rest opens the next caption.
 let carried = '', sinceReset = 0;
-function report(final) {
-  let text = (carried + recognizer.getResult(stream).text).trim();
+// The sound of the caption in progress, kept only when finished captions get a second look (second-asr.js).
+let keepAudio = false, sound = [], soundStart = 0;
+const MARKS = '，。？！；,.?!;';
+/**
+ * Where the sound of a finished caption ends: the quietest spot after its last word, which is the one before the last
+ * punctuation mark (carries) or simply the last. Words are recognized about a second after they were spoken, so the
+ * buffer usually holds the beginning of the next caption already.
+ */
+function cutPoint(result, carries, pause) {
+  const times = result.timestamps || [], tokens = result.tokens.map(token => token.trim());
+  const mark = carries ? tokens.findLastIndex(token => token && MARKS.includes(token)) : tokens.length - 1;
+  let before = mark; while (before >= 0 && (!tokens[before] || MARKS.includes(tokens[before]))) before--;
+  if (before < 0 || times[before] === undefined) return Math.max(0, joined().length - 1.5 * RATE);  // no words: silence, or speech just beginning
+  const from = result.start_time + times[before] + 0.05, to = Math.max(result.start_time + (times[mark + 1] ?? times[before] + (pause ? 0.5 : 0.3)) + 0.1, from + 0.3);
+  const all = joined(), step = RATE / 100, width = RATE / 10; let best = null, least = Infinity;
+  for (let at = Math.max(0, Math.round(from * RATE) - soundStart); at + width <= Math.min(all.length, to * RATE - soundStart); at += step) {
+    let energy = 0; for (let i = at; i < at + width; i++) energy += all[i] * all[i];
+    if (energy < least) { least = energy; best = at + width / 2; }
+  }
+  return best;
+}
+function joined() {
+  if (sound.length > 1) {
+    const all = new Float32Array(sound.reduce((n, part) => n + part.length, 0)); let at = 0;
+    for (const part of sound) { all.set(part, at); at += part.length; }
+    sound = [all];
+  }
+  return sound[0] || new Float32Array(0);
+}
+/** Takes the caption's sound out of the buffer; what follows the cut belongs to the next caption. */
+function takeSound(cut) {
+  const all = joined(), end = cut ?? all.length;
+  sound = [all.slice(end)]; soundStart += end;
+  return all.slice(0, end);
+}
+function report(final, last = false) {
+  const result = recognizer.getResult(stream);
+  let text = (carried + result.text).trim();
   if (final) {
     carried = '';
-    const cut = Math.max(...[...'，。？！；,.?!;'].map(mark => text.lastIndexOf(mark))) + 1;
+    const cut = Math.max(...[...MARKS].map(mark => text.lastIndexOf(mark))) + 1;
     if (sinceReset >= MAX_SECONDS * RATE && cut > 0 && text.length - cut <= 40) { carried = text.slice(cut); text = text.slice(0, cut); }
-    if (text) postMessage({type: 'final', session, text});
+    const samples = keepAudio ? takeSound(last ? null : cutPoint(result, Boolean(carried), sinceReset < MAX_SECONDS * RATE)) : null;
+    if (text) postMessage({type: 'final', session, text, samples}, samples ? [samples.buffer] : []);
     lastPartial = ''; sinceReset = 0; recognizer.reset(stream);
     if (carried) postMessage({type: 'partial', session, text: carried});
   }
   else if (text !== lastPartial) { lastPartial = text; postMessage({type: 'partial', session, text}); }
 }
-function restart(next) { stream?.free(); stream = recognizer.createStream(); lastPartial = carried = ''; sinceReset = 0; session = next; }
+function restart(next) { stream?.free(); stream = recognizer.createStream(); lastPartial = carried = ''; sinceReset = 0; session = next; sound = []; soundStart = 0; }
 
 let queue = Promise.resolve();
 onmessage = ({data}) => {
   queue = queue.then(async () => {
     if (data.type === 'load') {
       await load(data); postMessage({type: 'ready', id: data.id, speed: speed()});
-    } else if (data.type === 'begin') restart(data.session);
+    } else if (data.type === 'begin') { restart(data.session); keepAudio = data.keepAudio === true; }
     else if (data.type === 'audio' && data.session === session && recognizer) {
+      if (keepAudio) sound.push(data.samples);
       stream.acceptWaveform(RATE, data.samples); sinceReset += data.samples.length; decode();
       report(recognizer.isEndpoint(stream));
       postMessage({type: 'ack', session, samples: data.samples.length});
     } else if (data.type === 'flush' && data.session === session && recognizer) {
-      stream.acceptWaveform(RATE, new Float32Array(RATE * 1.6)); decode(); sinceReset = 0; report(true);  // the model needs audio after the last word
+      stream.acceptWaveform(RATE, new Float32Array(RATE * 1.6)); decode(); sinceReset = 0; report(true, true);  // the model needs audio after the last word
       postMessage({type: 'flushed', session}); session = 0;
     } else if (data.type === 'cancel' && data.session === session && recognizer) restart(0);
   }).catch(error => postMessage({type: 'error', id: data.id, session, message: String(error?.message || error)}));

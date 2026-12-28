@@ -76,6 +76,8 @@
       <h3>辨識方式</h3>
       <label>由誰辨識<select id="engine"><option value="local">這台電腦（即時、免費、無時數限制）</option><option value="whisper">雲端 Whisper（字幕約 8–12 秒後出現）</option><option value="chrome">Chrome 即時辨識（較不準）</option></select></label>
       <p id="engineHint" class="hint"></p>
+      <div id="reviewOption" hidden><label class="check"><input type="checkbox" id="review"> 第二次複查（較準）：字幕先照常出現，約 5–15 秒後自動換成較準的版本。第一次需另外下載約 823 MB，請在聚會前用 Wi-Fi 先打開一次。</label>
+      <p id="reviewStatus" class="hint" role="status"></p></div>
       <label>辨識語言<select id="language"><option value="zh-TW">繁體中文／國語</option><option value="en-US">English</option></select></label>
       </section>
       <section>

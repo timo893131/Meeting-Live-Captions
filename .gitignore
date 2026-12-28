@@ -20,3 +20,4 @@ __pycache__/
 
 # Speech model assets (downloaded and split by scripts/prepare-asr.mjs)
 /.asr-assets/
+/.review-assets/

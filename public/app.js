@@ -7,6 +7,7 @@ import {BIBLE_BOOKS, CORE_TERMS, LIFE_STUDY_TERMS, BIBLE_NAMES} from '/church-te
 import {ALWAYS_CORRECTED, OTHER_SPELLINGS} from '/always-corrected.js';
 import {RATE, createSegmenter, startMicrophone, startMicrophoneChunks, encodeWav, createOrderedQueue} from '/speech-chunker.js';
 import {MAX_BACKLOG, TOO_SLOW, createLocalAsr, fetchManifest, isHandheld} from '/local-asr.js';
+import {createReviewer, fetchReviewManifest, fuseCaptions, reviewThreads} from '/review.js';
 
 const $ = id => document.getElementById(id);
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -28,6 +29,10 @@ const usingWhisper = () => serverSpeech && $('engine').value === 'whisper' && !f
 let localAsr = null, localManifest = null, local = null, preparing = null;
 const localSpeech = () => localManifest !== null && !isHandheld();
 const usingLocal = () => localSpeech() && $('engine').value === 'local';
+// Second look at finished captions by another recognizer on this computer (review.js), only when the host turns it on.
+let reviewManifest = null, reviewer = null, reviewed = [];
+const canReview = () => reviewManifest !== null && localSpeech() && reviewThreads() > 0;
+const usingReview = () => canReview() && usingLocal() && $('review').checked;
 // Audio-file test: the file plays into a Web Audio stream (not the speakers) whose track is recognized.
 let fileSource = null;
 const FILE_RETRIES = 8;
@@ -81,6 +86,7 @@ function updateUI() {
   $('start').disabled = busy || wantsAudio || (!SpeechRecognition && !serverSpeech && !localSpeech()) || (mode === 'host' && roomState !== 'ready');
   $('engine').disabled = wantsAudio || (!serverSpeech && !localSpeech());
   $('device').hidden = mode === 'viewer' || !usingLocal();
+  $('reviewOption').hidden = !canReview() || !usingLocal(); $('review').disabled = wantsAudio;
   $('checkDevice').disabled = wantsAudio || preparing !== null;
   $('leaveRoom').hidden = mode !== 'viewer' || !room;
   document.body.classList.toggle('in-room', mode === 'viewer' && room !== null && roomState !== 'closed' && $('joinPanel').hidden);
@@ -278,7 +284,7 @@ function stopAudio({discard = false, error = false} = {}) {
     state.capture?.stop();
     if (discard) state.session?.cancel(); else void state.session?.finish();
   }
-  if (discard) unsent = [];
+  if (discard) { unsent = []; reviewed = []; reviewer?.clear(); }
   if (whisper) {  // the last chunk is still recognized and shown, unless the captions are being discarded
     const state = whisper; whisper = null;
     if (discard) state.discarded = true;
@@ -582,10 +588,56 @@ function leaveLocal(state, reason) {
   micState = 'starting'; updateUI();
   if (next === 'whisper') void startWhisper(speechGeneration); else beginRecognition(speechGeneration);
 }
+/** Loads the second recognizer in the background (first time: a large download); captions do not wait for it. */
+function startReviewer() {
+  if (reviewer) return;
+  reviewStatus('正在載入複查引擎…');
+  const own = reviewer = createReviewer(reviewManifest, {threads: reviewThreads(), onOff(reason) {
+    if (reviewer !== own) return;
+    reviewer = null; reviewed = [];
+    reviewStatus(reason === 'slow' ? '這台電腦跟不上，複查已自動關閉；字幕照常。' : '複查引擎無法使用，已關閉；字幕照常。');
+    $('review').checked = false;
+  }});
+  own.load((loaded, total) => reviewStatus(loaded < total ? `正在準備複查引擎 ${megabytes(loaded)}／${megabytes(total)} MB（只有第一次需要下載）；字幕已可使用。` : '正在啟動複查引擎…'))
+    .then(() => reviewStatus('複查進行中：字幕出現後約 5–15 秒會自動換成較準的版本。')).catch(() => {});
+}
+function stopReviewer() { const old = reviewer; reviewer = null; reviewed = []; old?.close(); reviewStatus(''); }
+function reviewStatus(text) { $('reviewStatus').textContent = text; }
+/** `shown` is the caption as sent, after the line `previous`; `corrected` the same words before a verse was recognized in them. */
+function reviewCaption(samples, heard, corrected, shown, previous) {
+  if (!samples || !reviewer?.active || shown !== corrected) return;  // a line shown as scripture stays
+  reviewer.add(samples, localAsr.simplified(heard), result => {
+    const correction = captionCorrection();
+    const second = correctCaption(localAsr.traditional(result), correction);
+    const terms = [...correction.terms, ...correction.glossary.map(pair => pair[1])];
+    const text = alignVerses(fuseCaptions(corrected, second, terms));
+    if (text !== shown) reviewed.push({from: shown, previous, text, time: Date.now()});
+    applyReviews();
+  });
+}
+/** A reviewed line replaces the caption it came from. A line the host has changed meanwhile no longer matches and stays. */
+function applyReviews() {
+  if (!reviewed.length || !canPublish()) return;  // tried again when the room is back
+  reviewed = reviewed.filter(item => {
+    const after = entries.findLastIndex(line => line.id === item.previous);  // the same short sentence may stand earlier too
+    const entry = entries.slice(Math.max(after + 1, entries.length - 100)).find(line => line.id && line.text === item.from && !line.reviewed);
+    if (!entry) return Date.now() - item.time < 120000;
+    if (fixing?.id === entry.id) return true;  // being edited by the host right now
+    entry.reviewed = true; publishFix(entry.id, item.text);
+    return false;
+  });
+}
 function beginLocalSession(state) {
+  if (usingReview()) startReviewer();
+  reviewer?.watchLive(() => local?.session?.backlog || 0);
   state.session = localAsr.begin({
+    keepAudio: reviewer !== null,
     onPartial(text) { if (local !== state) return; state.preview = correctCaption(text, captionCorrection()); sendCaption(state.preview, false); },
-    onFinal(text) { state.preview = ''; sendCaption(alignVerses(correctCaption(text, captionCorrection())), true); },
+    onFinal(text, samples) {
+      state.preview = '';
+      const corrected = correctCaption(text, captionCorrection()), shown = alignVerses(corrected), previous = entries.at(-1)?.id;
+      sendCaption(shown, true); reviewCaption(samples, text, corrected, shown, previous);
+    },
     onError() { leaveLocal(state, '這台電腦的辨識引擎中斷'); }
   });
 }
@@ -744,11 +796,11 @@ function connectRoom() {
       joinHistory(Array.isArray(msg.history) ? msg.history : [], msg.more === true); setInterim(msg.interim || '');
       saveSession(); updateUI();
       if (role === 'host') ensureVerses();
-      const recovered = role === 'host' ? sendUnsent() : 0;
+      const recovered = role === 'host' ? sendUnsent() : 0; applyReviews();
       message(!wasRetry || role !== 'host' ? '' : local ? `房間已重新連線${recovered ? `，已補上 ${recovered} 句字幕` : ''}。` : '房間已重新連線，請按「開始收音」繼續廣播。', 'info');
       if (mode === 'viewer') $('joinPanel').hidden = true;
     }
-    if (msg.type === 'final') { addEntry(msg.entry); setInterim(); }
+    if (msg.type === 'final') { addEntry(msg.entry); setInterim(); applyReviews(); }
     if (msg.type === 'history') prependHistory(msg);
     if (msg.type === 'edit') replaceEntry(msg.entry);
     if (msg.type === 'interim' && typeof msg.text === 'string') setInterim(msg.text);
@@ -872,17 +924,22 @@ async function localFileTest(file) {
   message(); wantsAudio = true; local = state; micState = 'preparing'; updateUI();
   // Without the sound table the same-sound correction silently does nothing: wait for it like for the recognizer.
   try { await Promise.all([prepareLocal(), ensurePinyin()]); } catch { return leaveLocal(state, '這台電腦無法啟動辨識引擎'); }
+  if (usingReview()) {  // a test is meant to show the reviewed captions from the first line on
+    startReviewer(); $('fileProgress').textContent = '正在載入複查引擎…'; $('fileProgress').hidden = false;
+    await reviewer.load().catch(() => {});
+  }
   if (local !== state) return;
   beginLocalSession(state); micState = 'active'; updateUI(); $('fileProgress').hidden = false;
   const step = RATE / 10;
   for (let at = 0; at < samples.length && local === state; at += step) {
     state.session.push(samples.slice(at, at + step));
     if (at % RATE === 0) $('fileProgress').textContent = `音檔辨識中：${clock(at / RATE)} / ${clock(total)}`;
-    while (local === state && state.session.backlog > 3) await new Promise(resolve => setTimeout(resolve, 20));
+    while (local === state && (state.session.backlog > 3 || reviewer?.waitingSeconds > 20)) await new Promise(resolve => setTimeout(resolve, 20));
   }
   $('fileProgress').hidden = true;
   if (local !== state) return;
   await state.session.finish();
+  if (reviewer?.active) await reviewer.idle();
   if (local === state) { stopAudio(); message('音檔辨識完成，可以按「下載字幕」。', 'success'); }
 }
 $('testAudio').onchange = async () => {
@@ -1010,8 +1067,12 @@ const engineHints = {
   chrome: '由 Chrome 的語音服務即時辨識，教會專名較容易聽錯。'
 };
 function showEngineHint() { $('engineHint').textContent = engineHints[$('engine').value]; }
-$('engine').onchange = () => { try { localStorage.setItem('speechEngine', $('engine').value); } catch {} showEngineHint(); updateUI(); };
-$('checkDevice').onclick = () => { void prepareLocal().catch(() => {}); };
+$('engine').onchange = () => { try { localStorage.setItem('speechEngine', $('engine').value); } catch {} if (!usingReview()) stopReviewer(); showEngineHint(); updateUI(); };
+$('review').onchange = () => {
+  try { localStorage.setItem('review', $('review').checked ? 'on' : 'off'); } catch {}
+  if (usingReview()) startReviewer(); else stopReviewer();
+};
+$('checkDevice').onclick = () => { void prepareLocal().then(() => { if (usingReview()) startReviewer(); }).catch(() => {}); };
 $('leaveRoom').onclick = () => { resetRoom(); mode = 'personal'; following = true; unread = 0; setHistory([]); message(); updateUI(); };
 function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -1153,8 +1214,9 @@ try {
 if ($('outline').value.trim()) showOutlineSummary(); else $('outlineSummary').textContent = '未輸入綱要。';
 
 async function checkEngines() {
-  const [health, manifest] = await Promise.all([request('/api/health').then(response => response.json()).catch(() => ({})), fetchManifest()]);
-  serverSpeech = health.transcribe === true; serverVerses = health.verses === true; localManifest = manifest;
+  const [health, manifest, second] = await Promise.all([request('/api/health').then(response => response.json()).catch(() => ({})), fetchManifest(), fetchReviewManifest()]);
+  serverSpeech = health.transcribe === true; serverVerses = health.verses === true; localManifest = manifest; reviewManifest = second;
+  try { $('review').checked = localStorage.getItem('review') === 'on'; } catch {}
   let saved = null, ready = null;
   try { saved = localStorage.getItem('speechEngine'); ready = localStorage.getItem('localAsrReady'); } catch {}
   const available = {local: localSpeech(), whisper: serverSpeech, chrome: true};
