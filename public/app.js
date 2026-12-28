@@ -13,6 +13,9 @@ const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecogni
 const SESSION_KEY = 'meetingCaptionRoom';
 const MAX_RETRIES = 5;
 let mode = 'personal', room = null, socket = null, roomState = 'none', hostOnline = false;
+// Captions of the whole meeting. historyRoom: whose they are; olderMissing: the server still has earlier ones.
+const MAX_ENTRIES = 10000;
+let historyRoom = null, olderMissing = false;
 let entries = [], following = true, unread = 0, busy = false, terminal = false;
 let generation = 0, retryCount = 0, reconnectTimer = null, handshakeTimer = null;
 let recognition = null, wantsAudio = false, speechGeneration = 0, restartTimer = null, shortEnds = 0;
@@ -182,7 +185,7 @@ function addEntry(entry) {
   root.querySelector('.placeholder')?.remove();
   entries.push(entry);
   root.append(captionLine(document.createElement('p'), entry));
-  if (entries.length > 200) {
+  if (entries.length > MAX_ENTRIES) {
     entries.shift();
     const first = root.firstElementChild;
     const removedHeight = first.getBoundingClientRect().height + parseFloat(getComputedStyle(first).marginBottom);
@@ -198,7 +201,7 @@ function setHistory(history = []) {
   const anchor = firstVisible?.dataset.id;
   const offset = firstVisible ? firstVisible.getBoundingClientRect().top - root.getBoundingClientRect().top : 0;
   const oldNodes = new Map([...root.children].map(p => [p.dataset.id, p]));
-  entries = history.filter(entry => entry && typeof entry.text === 'string').slice(-200);
+  entries = history.filter(entry => entry && typeof entry.text === 'string').slice(-MAX_ENTRIES);
   root.setAttribute('aria-live', 'off');
   const nodes = entries.map(entry => {
     const p = oldNodes.get(entry.id) || document.createElement('p');
@@ -213,6 +216,30 @@ function setHistory(history = []) {
   }
   queueMicrotask(() => root.setAttribute('aria-live', 'polite'));
   $('export').disabled = !entries.length;
+}
+/** On joining, the room sends its newest captions; what this page already has from before them is kept. */
+function joinHistory(history, more) {
+  const known = historyRoom === room.id && history.length ? entries.findIndex(entry => entry.id === history[0].id) : -1;
+  if (known < 0) olderMissing = more;
+  historyRoom = room.id;
+  setHistory(known > 0 ? [...entries.slice(0, known), ...history] : history);
+  requestOlder();
+}
+function requestOlder() {
+  if (olderMissing && entries.length && entries.length < MAX_ENTRIES && socket?.readyState === 1) socket.send(JSON.stringify({type: 'history', before: entries[0].id}));
+}
+/** Earlier captions arrive in pages behind the reader's back: the lines on screen must not move. */
+function prependHistory(msg) {
+  if (!olderMissing || msg.before !== entries[0]?.id || !Array.isArray(msg.entries)) return;
+  const older = msg.entries.filter(entry => entry && typeof entry.text === 'string');
+  olderMissing = msg.more === true && older.length > 0;
+  const root = $('captions'), height = root.scrollHeight, top = root.scrollTop;
+  root.setAttribute('aria-live', 'off');
+  entries = [...older, ...entries];
+  root.prepend(...older.map(entry => captionLine(document.createElement('p'), entry)));
+  if (following) showLatest(); else root.scrollTop = lastTop = top + root.scrollHeight - height;
+  queueMicrotask(() => root.setAttribute('aria-live', 'polite'));
+  requestOlder();
 }
 $('captions').addEventListener('scroll', () => {
   const root = $('captions');
@@ -296,6 +323,7 @@ function currentOutline() {
   return text.trim() && commonWords ? parseOutline(text, {common: commonWords, known: DEFAULT_TERMS}) : null;
 }
 function captionCorrection() {
+  void ensurePinyin();  // a failed download is tried again
   const value = $('glossary').value, outline = correctionOptions(currentOutline(), {nearSkip: NEAR_SKIP});
   const glossary = parseGlossary(value), learned = learnedOptions(glossary, {known: DEFAULT_TERMS, common: commonWords || undefined, nearSkip: NEAR_SKIP});
   return {glossary, terms: [...DEFAULT_TERMS, ...outline.terms, ...parseTerms(value), ...learned.terms],
@@ -713,7 +741,7 @@ function connectRoom() {
     if (msg.type === 'ready') {
       clearTimeout(handshakeTimer); roomState = 'ready'; hostOnline = !!msg.hostOnline;
       const wasRetry = retryCount > 0; retryCount = 0;
-      setHistory(Array.isArray(msg.history) ? msg.history : []); setInterim(msg.interim || '');
+      joinHistory(Array.isArray(msg.history) ? msg.history : [], msg.more === true); setInterim(msg.interim || '');
       saveSession(); updateUI();
       if (role === 'host') ensureVerses();
       const recovered = role === 'host' ? sendUnsent() : 0;
@@ -721,6 +749,7 @@ function connectRoom() {
       if (mode === 'viewer') $('joinPanel').hidden = true;
     }
     if (msg.type === 'final') { addEntry(msg.entry); setInterim(); }
+    if (msg.type === 'history') prependHistory(msg);
     if (msg.type === 'edit') replaceEntry(msg.entry);
     if (msg.type === 'interim' && typeof msg.text === 'string') setInterim(msg.text);
     if (msg.type === 'presence') {
@@ -841,7 +870,8 @@ async function localFileTest(file) {
   if (!samples) return;
   const state = {capture: null, session: null, preview: '', file: true}, total = samples.length / RATE;
   message(); wantsAudio = true; local = state; micState = 'preparing'; updateUI();
-  try { await prepareLocal(); } catch { return leaveLocal(state, '這台電腦無法啟動辨識引擎'); }
+  // Without the sound table the same-sound correction silently does nothing: wait for it like for the recognizer.
+  try { await Promise.all([prepareLocal(), ensurePinyin()]); } catch { return leaveLocal(state, '這台電腦無法啟動辨識引擎'); }
   if (local !== state) return;
   beginLocalSession(state); micState = 'active'; updateUI(); $('fileProgress').hidden = false;
   const step = RATE / 10;

@@ -5,6 +5,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import QRCode from 'qrcode';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import {MAX_CHARS, MAX_LINES, historyPage} from './history.js';
 
 const ASR_ASSETS=path.join(path.dirname(fileURLToPath(import.meta.url)),'.asr-assets');
 export function createApp({asr=ASR_ASSETS}={}) {
@@ -39,7 +40,7 @@ export function createApp({asr=ASR_ASSETS}={}) {
     if (limited('create:'+req.socket.remoteAddress,10)) return res.status(429).json({error:'建立太頻繁，請稍後再試。'});
     if (rooms.size >= 1000) return res.status(503).json({error:'房間已滿。'});
     const id=randomBytes(5).toString('hex'), password=randomBytes(4).toString('hex'), hostToken=randomBytes(32).toString('hex'), salt=randomBytes(16), viewerToken=randomBytes(24).toString('hex');
-    rooms.set(id,{viewerToken,salt,hash:scryptSync(password,salt,32),hostToken,clients:new Set(),history:[],interim:'',host:null,created:Date.now()});
+    rooms.set(id,{viewerToken,salt,hash:scryptSync(password,salt,32),hostToken,clients:new Set(),history:[],chars:0,interim:'',host:null,created:Date.now()});
     res.status(201).json({id,password,hostToken,viewerToken});
   });
   app.delete('/api/rooms/:id', (req,res) => {
@@ -63,6 +64,7 @@ export function createApp({asr=ASR_ASSETS}={}) {
   app.get('/glossary.js', (req,res) => res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)),'glossary.js')));
   wss.on('connection',(ws,req) => {
     let joined=null, role=null;
+    const pageCount={count:0,until:0};
     const authTimeout=setTimeout(()=>ws.close(1008,'請先加入房間'),10000);
     ws.on('message', raw => {
       let msg; try {msg=JSON.parse(raw.toString());} catch {return ws.close(1008);}
@@ -78,19 +80,26 @@ export function createApp({asr=ASR_ASSETS}={}) {
           role='viewer';
         }
         joined=room; room.clients.add(ws); clearTimeout(authTimeout);
-        ws.send(JSON.stringify({type:'ready',history:room.history,interim:room.interim,hostOnline:!!room.host}));
+        const {entries,more}=historyPage(room.history);
+        ws.send(JSON.stringify({type:'ready',history:entries,more,interim:room.interim,hostOnline:!!room.host}));
         broadcast(room,{type:'presence',hostOnline:!!room.host}); return;
+      }
+      if (msg.type === 'history') {  // anyone in the room: older captions, page by page
+        if (pageCount.until < Date.now()) Object.assign(pageCount,{count:0,until:Date.now()+60000});
+        if (typeof msg.before !== 'string' || ++pageCount.count > 120) return;
+        return ws.send(JSON.stringify({type:'history',before:msg.before,...historyPage(joined.history,msg.before)}));
       }
       if (role !== 'host' || joined.host !== ws) return;
       if (msg.type === 'edit' && typeof msg.id === 'string' && typeof msg.text === 'string' && msg.text.trim() && msg.text.length <= 8000 && !limited('caption:'+joined.hostToken,600)) {
         const entry=joined.history.find(old=>old.id===msg.id);
-        if(entry) {entry.text=msg.text; broadcast(joined,{type:'edit',entry});}
+        if(entry) {joined.chars+=msg.text.length-entry.text.length; entry.text=msg.text; broadcast(joined,{type:'edit',entry});}
         return;
       }
       if (msg.type === 'caption' && typeof msg.text === 'string' && msg.text.length <= 8000 && !limited('caption:'+joined.hostToken,600)) {
         if (msg.final === true) {
           const entry={text:msg.text,time:Date.now(),id:randomBytes(8).toString('hex')};
-          joined.history.push(entry); joined.history=joined.history.slice(-200); joined.interim='';
+          joined.history.push(entry); joined.chars+=entry.text.length; joined.interim='';
+          while (joined.history.length>MAX_LINES||joined.chars>MAX_CHARS) joined.chars-=joined.history.shift().text.length;
           broadcast(joined,{type:'final',entry});
         } else {joined.interim=msg.text; broadcast(joined,{type:'interim',text:msg.text});}
       }

@@ -32,6 +32,28 @@ test('Cloudflare assets, password/invite auth, broadcast, QR and room deletion',
  const unavailable=await fetch(base+'/api/rooms/invalid',{method:'DELETE'});assert.equal(unavailable.status,404);
 });
 
+// CAPTION_TEST_KEEP=file leaves the room open and writes it there; CAPTION_TEST_ROOM=file checks such a room again
+// (after a restart: the captions must come back from storage).
+test('the whole meeting is kept: newest captions on joining, earlier ones in pages',{timeout:40000},async t=>{
+ const fs=await import('node:fs'),again=process.env.CAPTION_TEST_ROOM,keep=process.env.CAPTION_TEST_KEEP,sockets=[];
+ const room=again?JSON.parse(fs.readFileSync(again,'utf8')):await (await fetch(base+'/api/rooms',{method:'POST'})).json();
+ t.after(async()=>{if(!keep)await fetch(base+'/api/rooms/'+room.id,{method:'DELETE',headers:{Authorization:'Bearer '+room.hostToken}}).catch(()=>{});for(const ws of sockets)ws.terminate();});
+ const open=async credentials=>{const ws=new WebSocket(base.replace(/^http/,'ws')+'/ws?room='+room.id);sockets.push(ws);const next=inbox(ws);await once(ws,'open');ws.send(JSON.stringify({type:'join',room:room.id,...credentials}));return {ws,next};};
+ const texts=Array.from({length:430},(_,i)=>'第'+i+'句');
+ const host=await open({role:'host',token:room.hostToken});await host.next('ready');
+ if(!again){
+  for(const text of texts)host.ws.send(JSON.stringify({type:'caption',text,final:true}));
+  const sent=[];for(const _ of texts)sent.push((await host.next('final')).entry);
+  host.ws.send(JSON.stringify({type:'edit',id:sent[70].id,text:'改過'}));await host.next('edit');
+ }
+ texts[70]='改過';
+ const viewer=await open({password:room.password});let page=await viewer.next('ready'),all=page.history;assert.equal(all.length,200);
+ while(page.more){viewer.ws.send(JSON.stringify({type:'history',before:all[0].id}));page=await viewer.next('history');all=[...page.entries,...all];}
+ assert.deepEqual(all.map(e=>e.text),texts);
+ if(again){host.ws.send(JSON.stringify({type:'caption',text:'重啟後',final:true}));assert.equal((await viewer.next('final')).entry.text,'重啟後');}
+ if(keep)fs.writeFileSync(keep,JSON.stringify(room));
+});
+
 // Verse text (M2): host only, through the room; never cached. CAPTION_TEST_VERSE='弗1:23' also checks a verse is there
 // (after scripts/upload_scripture.py has filled the bucket).
 test('verses: only the host of an open room may read them',{timeout:20000},async t=>{

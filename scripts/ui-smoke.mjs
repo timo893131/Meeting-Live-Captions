@@ -286,6 +286,46 @@ test('the host fixes a caption: every viewer sees it, the word is remembered and
   await expect(page.locator('#captions p')).toHaveText(['挪亞造方舟', '在挪亞的時代', '挪亞是義人']);
 });
 
+test('the whole meeting stays: a late viewer gets every caption, reading back does not jump, the download is complete', async t => {
+  const {context, page} = await fixture(t); await hostRoom(page);
+  await page.locator('#copyLink').click(); const link = await page.evaluate(() => window.__copied);
+  await page.evaluate(() => { for (let i = 0; i < 450; i++) window.__socket.send(JSON.stringify({type: 'caption', text: `第${i}句`, final: true})); });
+  await expect(page.locator('#captions p')).toHaveCount(450);
+  const viewer = await context.newPage();
+  // Hold the older pages back, so the reader has scrolled up before they arrive.
+  await viewer.addInitScript(() => {
+    const send = WebSocket.prototype.send; window.__held = [];
+    WebSocket.prototype.send = function (data) { if (!window.__go && String(data).includes('"history"')) window.__held.push(() => send.call(this, data)); else send.call(this, data); };
+  });
+  await viewer.goto(link); await expect(viewer.locator('#captions p')).toHaveCount(200);
+  await viewer.locator('#captions').evaluate(root => { root.scrollTop = 1500; });
+  await expect(viewer.locator('#latest')).toBeVisible();
+  const top = () => viewer.locator('#captions').evaluate(root => { const box = root.getBoundingClientRect().top, p = [...root.children].find(node => node.getBoundingClientRect().bottom > box); return [p.textContent, Math.round(p.getBoundingClientRect().top - box)]; });
+  const before = await top();
+  await viewer.evaluate(() => { window.__go = true; window.__held.forEach(run => run()); });
+  await expect(viewer.locator('#captions p')).toHaveCount(450);
+  assert.deepEqual(await top(), before);
+  await expect(viewer.locator('#captions p').first()).toHaveText('第0句');
+  // A short disconnect keeps what is there, without repeats.
+  await viewer.evaluate(() => window.__socket.close(4000, 'test')); await expect(viewer.locator('#status')).not.toHaveText('房間已連線');
+  await page.evaluate(() => window.__socket.send(JSON.stringify({type: 'caption', text: '斷線時的一句', final: true})));
+  await expect(viewer.locator('#captions p')).toHaveCount(451, {timeout: 10000});
+  const download = viewer.waitForEvent('download'); await viewer.locator('#export').click();
+  const lines = (await (await import('node:fs/promises')).readFile(await (await download).path(), 'utf8')).split('\n').map(line => line.split(' ').at(-1));
+  assert.deepEqual(lines, [...Array.from({length: 450}, (_, i) => `第${i}句`), '斷線時的一句']);
+});
+
+test('an audio file recognized on this computer is corrected like live speech', async t => {
+  const {page} = await fixture(t, async context => {
+    await localSite(context);
+    await context.route('**/pinyin-zh.js', async route => { await new Promise(resolve => setTimeout(resolve, 800)); await route.continue(); });
+  });
+  await page.locator('#settings > summary').click();
+  await page.evaluate(() => { const done = setInterval(() => { if (/收音中/.test(document.getElementById('micStatus').textContent)) { clearInterval(done); window.__asr({type: 'final', text: '諾亞在創世紀'}); } }, 1); });
+  await page.locator('#testAudio').setInputFiles({name: 'test.wav', mimeType: 'audio/wav', buffer: silentWav(4)});
+  await expect(page.locator('#captions p').first()).toHaveText('挪亞在創世記');
+});
+
 test('fixing an everyday word is not remembered unless chosen; cancel and an empty line change nothing', async t => {
   const {page} = await fixture(t); await start(page);
   await page.evaluate(() => window.__speech.emit('把神介紹到裡面'));
