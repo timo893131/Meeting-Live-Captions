@@ -1,6 +1,10 @@
-import {cp, mkdir, writeFile} from 'node:fs/promises';
+import {cp, mkdir, rm, writeFile} from 'node:fs/promises';
+import {prepareAsr} from './prepare-asr.mjs';
+const asr = await prepareAsr();
+await rm('.cloudflare-assets',{recursive:true,force:true});
 await mkdir('.cloudflare-assets',{recursive:true});
 await cp('public','.cloudflare-assets',{recursive:true});
 await cp('glossary.js','.cloudflare-assets/glossary.js');
-await writeFile('.cloudflare-assets/_headers','/*\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n');
+await cp(asr,'.cloudflare-assets/asr',{recursive:true});
+await writeFile('.cloudflare-assets/_headers','/*\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n/asr/v/*\n  Cache-Control: public, max-age=31536000, immutable\n');
 console.log('Cloudflare static assets prepared.');

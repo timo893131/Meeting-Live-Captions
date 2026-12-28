@@ -61,11 +61,11 @@ def build(engine, models, threads, hotwords, score):
             tokens=str(d/'tokens.txt'), encoder=enc, decoder=str(d/f'decoder-{ms}ms.onnx'), joiner=str(d/f'joiner-{ms}ms.onnx'),
             num_threads=threads, enable_endpoint_detection=True, rule1_min_trailing_silence=2.0,
             rule2_min_trailing_silence=0.8, rule3_min_utterance_length=15, **search)
-    if engine == 'zip-xl':
-        d = models/'zip-xl'
+    if engine in ('zip-xl', 'pub960'):
+        d = models/engine
         return 'online', so.OnlineRecognizer.from_transducer(
-            tokens=str(d/'tokens.txt'), encoder=str(d/'encoder.int8.onnx'), decoder=str(d/'decoder.onnx'),
-            joiner=str(d/'joiner.int8.onnx'), num_threads=threads, enable_endpoint_detection=True,
+            tokens=str(d/'tokens.txt'), encoder=one(d, 'encoder*'), decoder=one(d, 'decoder*'),
+            joiner=one(d, 'joiner*'), num_threads=threads, enable_endpoint_detection=True,
             rule2_min_trailing_silence=0.8, rule3_min_utterance_length=15, **search)
     if engine == 'whisper':  # the website today: large-v3-turbo with the same settings as cloudflare/worker.js
         from faster_whisper import WhisperModel

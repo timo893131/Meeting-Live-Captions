@@ -10,6 +10,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
+    "prepare:asr": "node scripts/prepare-asr.mjs",
     "build:assets": "node scripts/build-assets.mjs",
     "dev:cloudflare": "npm run build:assets && wrangler dev --local",
     "deploy": "npm run build:assets && wrangler deploy",
@@ -24,6 +25,7 @@
     "express": "^5.1.0",
     "opencc-js": "^1.4.2",
     "qrcode": "^1.5.4",
+    "sherpa-onnx": "2.0.4",
     "ws": "^8.18.3"
   },
   "devDependencies": {

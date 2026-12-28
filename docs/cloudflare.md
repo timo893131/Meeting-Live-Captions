@@ -25,7 +25,7 @@ Cloudflare 官方目前提供 Workers Free 的 SQLite Durable Objects，但仍�
 
 1. 登入你的 Cloudflare 帳號，在 Workers & Pages 中建立 **Worker**，選擇從 GitHub 匯入專案。
 2. 授權存取 `timo893131/Meeting-Live-Captions`，選擇 `main`。
-3. 根目錄使用儲存庫根目錄；build command 使用 `npm run build:assets`，deploy command 使用 `npx wrangler deploy`，Node.js 版本使用 22 或更新版本。
+3. 根目錄使用儲存庫根目錄；build command 使用 `npm run build:assets`，deploy command 使用 `npx wrangler deploy`，Node.js 版本使用 22 或更新版本。`build:assets` 會自動執行 `prepare:asr`，下載並核對瀏覽器辨識模型；下載或 SHA-256 檢查失敗時建置失敗，原有部署繼續運作。
 4. Worker 名稱保持 `meeting-live-captions`，與 `wrangler.jsonc` 一致。若此名稱已被你帳號內另一專案使用，先變更設定檔名稱，避免覆蓋既有 Worker。
 5. 部署使用設定檔中的 SQLite Durable Object bindings 和 `v1`、`v2` migrations（v2 新增 `SpeechLimit`），不要改成 KV-backed Durable Objects。另有 R2 binding `SCRIPTURE`（私人 bucket `meeting-captions-scripture`，存恢復本經文給經文對齊用；部署前 bucket 必須已存在，用 `notebooks/upload_scripture.ipynb` 上傳，不開公開存取；`GET /api/verses` 只給該房間的房主、每次最多 300 節、不快取；Node 版沒有這個功能）。另有 Workers AI binding `AI`（Whisper 字幕）；免費方案每天 10,000 neurons，用完只會回錯誤、不計費，網頁會自動改用 Chrome 辨識。若帳號要求啟用功能，依後台的免費方案提示完成。
 6. 部署成功後，開啟 Cloudflare 提供的實際 `workers.dev` HTTPS 網址。網址由你的帳號決定，本文件不預先假設。
@@ -73,7 +73,7 @@ export WRANGLER_SEND_METRICS=false
 
 `npm run test:ui` 會自行啟動 Node 服務及 Chromium，測試字幕／收音／加入與重連的瀏覽器流程。先執行 `npx playwright install chromium`，或在有系統 Chromium 的環境設定 `CHROMIUM_PATH`。另對本機 Workers 執行 `npm run test:cloudflare`，兩種 runtime 的證據需分開。
 
-房間憑證暫存在同頁籤 sessionStorage，允許重新整理後恢復尚未到期的房間；跨裝置及關閉頁籤後不保證恢復。網路中斷後最多自動重試五次，之後提供手動重連或重新加入。恢復房間不會自動重新開麥克風，請由房主確認後按開始收音。共享裝置離開時結束房間並關閉頁籤。
+房間憑證暫存在同頁籤 sessionStorage，允許重新整理後恢復尚未到期的房間；跨裝置及關閉頁籤後不保證恢復。網路中斷後最多自動重試五次，之後提供手動重連或重新加入。用「這台電腦」辨識時，短暫斷線不停止收音，重連後補送已完成字幕。重新整理後恢復房間不會自動重新開麥克風，請由房主確認後按開始收音。共享裝置離開時結束房間並關閉頁籤。
 
 ## 上線後的人工試用
 
@@ -85,7 +85,7 @@ export WRANGLER_SEND_METRICS=false
 6. 房主說話，確認暫定與確定字幕都會同步；房主結束房間，確認觀看端顯示已結束。
 7. 重新整理房主／觀看頁面，確認同一房間及字幕歷史恢復，麥克風不會自動開啟。
 8. 捲動閱讀較早字幕，確認新字幕不會拉動閱讀位置；用「回到最新字幕」恢復追蹤。
-9. 中斷再恢復網路，確認房間重連、收音仍停止；在支援的瀏覽器測試保持螢幕亮起。
+9. 中斷再恢復網路，確認房間重連；用「這台電腦」時收音持續並補上字幕，其他辨識方式收音停止。在支援的瀏覽器測試保持螢幕亮起。
 
 瀏覽器模擬测试使用模擬的辨識事件，驗證的是字幕程式流程，不是麥克風或辨識服務準確率。真正的語音測試仍需上述人工步驟。
 
@@ -95,6 +95,6 @@ export WRANGLER_SEND_METRICS=false
 
 為支援 Durable Object 休眠／重啟，房間驗證資訊與確定字幕會存入 Durable Object 的 SQLite-backed storage。最多保留最近 200 段，字幕總大小限制約 90 KB；長字幕可能使保留段數更少。這與 Node 版本只存記憶體的行為不同。
 
-房主結束房間或 12 小時到期時，應用會刪除該房間儲存的資料。這是應用層刪除，不代表保證供應商備份即時清除。未確定字幕存在 WebSocket attachment；詞彙表仍只存在房主瀏覽器。伺服器不儲存音訊：Whisper 段落只在請求期間轉交 Workers AI 辨識；`SpeechLimit` 只存 IP 的 SHA-256 與當日用量秒數，每天換新。
+房主結束房間或 12 小時到期時，應用會刪除該房間儲存的資料。這是應用層刪除，不代表保證供應商備份即時清除。未確定字幕存在 WebSocket attachment；詞彙表仍只存在房主瀏覽器。伺服器不儲存音訊：「這台電腦」辨識的音訊不離開房主電腦；Whisper 段落只在請求期間轉交 Workers AI 辨識；`SpeechLimit` 只存 IP 的 SHA-256 與當日用量秒數，每天換新。
 
 最多同時接受 200 個房間連線（含房主與尚未完成驗證的連線）。建立房間及驗證有基本限流；限流門檻考慮同一教會 Wi-Fi 共用對外 IP 的情境。大量公開流量仍應搭配 Cloudflare 的適當防護與用量監控。

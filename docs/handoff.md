@@ -5,6 +5,12 @@
 新對話先讀本檔，再讀 **[spec-large-meeting.md](spec-large-meeting.md)**（目前要做的開發），然後依 AGENTS.md 路由。
 本檔只寫現況、決策與下一步，不重述歷史。
 
+## 分支上的現況（2026-12-28，尚未部署）
+
+- 電腦房主預設「這台電腦」：X-ASR 串流 960 ms int8＋sherpa-onnx WASM（`public/local-asr.js`、`local-asr-worker.js`、`scripts/prepare-asr.mjs`）；太慢、積壓超過 10 秒或中斷時自動改 Whisper，再改 Chrome；手機／平板房主預設 Whisper。
+- UI：精簡頁首、手機觀看端字幕填滿畫面、經文字幕另行標示、深色按鈕、A−／A＋、「聚會前設定」分組。
+- **未做**：部署、會場真實麥克風、一般筆電、MEET 封存測試、5 小時即時連續執行。
+
 ## 使用者與工作方式
 
 - 繁體中文溝通。服務教會聚會（地方召會；恢復本、生命讀經用語）。
@@ -14,6 +20,8 @@
 - 使用者在 Colab 跑筆記本後，會說「直接讀」：用 Google Drive 工具讀 `eval-runs/<最新>/summary.md` 等結果。
 
 ## 正式網站
+
+（下表是目前已部署版本，不含上述分支變更。）
 
 https://meeting-live-captions.livecap-worker.workers.dev（Worker `meeting-live-captions`，main 自動部署）
 
@@ -49,8 +57,8 @@ https://meeting-live-captions.livecap-worker.workers.dev（Worker `meeting-live-
 
 ## 下一步
 
-1. 依 [spec-large-meeting.md](spec-large-meeting.md) 執行：M0 收尾 → M1 綱要輸入 → M2 經文對齊 → M3 訓練資料 → M4 微調 → M5 Modal 部署 → M6 MEET 驗收與彩排。進度記在 [tasks/2026-11-16-large-meeting-accuracy.md](tasks/2026-11-16-large-meeting-accuracy.md)。
-2. 開工前向使用者確認 spec 第 8 節（R2 存經文、Modal 帳號、聚會規模）。綱要範例已在 Drive（`ex_TS26TRN_zht.pdf`），轉換方法與工具見 [outline-conversion.md](outline-conversion.md)。
+1. 依 [plan-2027-01.md](plan-2027-01.md) 時程：完成待測項目後部署、現場試用、MEET 封存測試、彩排。M3 訓練資料、M4 微調、M5 Modal GPU 暫停。
+2. 綱要範例在 Drive（`ex_TS26TRN_zht.pdf`），轉換方法與工具見 [outline-conversion.md](outline-conversion.md)。
 3. 收音：現場用混音器直接接線，仍是最便宜、效果最大的改善。
 
 ## 主要程式與筆記本
@@ -58,6 +66,7 @@ https://meeting-live-captions.livecap-worker.workers.dev（Worker `meeting-live-
 | 用途 | 檔案 |
 | --- | --- |
 | 前端 | `public/app.js`、`speech-chunker.js`、`phonetic.js`、`church-terms.js`、`always-corrected.js`、`bible-names.js`、`pinyin-zh.js`（產生檔）、`context-correct.js`（實驗，未載入） |
+| 瀏覽器辨識 | `public/local-asr.js`、`local-asr-worker.js`、`scripts/prepare-asr.mjs`（`npm run prepare:asr`；`build:assets` 會自動執行） |
 | Worker | `cloudflare/worker.js`、`cloudflare/transcript.js`、`wrangler.jsonc` |
 | 讀音表 | `scripts/build-pinyin-table.py`（改 church-terms 後重建） |
 | 評估 | `scripts/evaluate_meet.py`（`--reuse`、`--development`、`--loose-reference`、`--phonetic-near`）、`scripts/term-precision.mjs`、`scripts/context_experiment.py`／`context-experiment.mjs` |
