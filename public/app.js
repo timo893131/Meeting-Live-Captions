@@ -599,7 +599,7 @@ function startReviewer() {
     $('review').checked = false;
   }});
   own.load((loaded, total) => reviewStatus(loaded < total ? `正在準備複查引擎 ${megabytes(loaded)}／${megabytes(total)} MB（只有第一次需要下載）；字幕已可使用。` : '正在啟動複查引擎…'))
-    .then(() => reviewStatus('複查進行中：字幕出現後約 5–15 秒會自動換成較準的版本。')).catch(() => {});
+    .then(() => reviewStatus('複查進行中：字幕出現後約 5–20 秒會自動換成較準的版本。')).catch(() => {});
 }
 function stopReviewer() { const old = reviewer; reviewer = null; reviewed = []; old?.close(); reviewStatus(''); }
 function reviewStatus(text) { $('reviewStatus').textContent = text; }
