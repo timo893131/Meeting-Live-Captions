@@ -93,7 +93,7 @@ export WRANGLER_SEND_METRICS=false
 
 恢復本經文（M2）存在私人 R2 bucket，不在 Durable Object；它不隨房間刪除，也不含任何字幕或使用者資料。
 
-為支援 Durable Object 休眠／重啟，房間驗證資訊與確定字幕會存入 Durable Object 的 SQLite-backed storage。最多保留最近 200 段，字幕總大小限制約 90 KB；長字幕可能使保留段數更少。這與 Node 版本只存記憶體的行為不同。
+為支援 Durable Object 休眠／重啟，房間驗證資訊與確定字幕會存入 Durable Object 的 SQLite-backed storage。整場保留（上限 10,000 段／100 萬字），每 50 段存成一筆，加入或重連時先送最新 200 段，其餘由客戶端以 `history` 訊息分頁取得。這與 Node 版本只存記憶體的行為不同。
 
 房主結束房間或 12 小時到期時，應用會刪除該房間儲存的資料。這是應用層刪除，不代表保證供應商備份即時清除。未確定字幕存在 WebSocket attachment；詞彙表仍只存在房主瀏覽器。伺服器不儲存音訊：「這台電腦」辨識的音訊不離開房主電腦；Whisper 段落只在請求期間轉交 Workers AI 辨識；`SpeechLimit` 只存 IP 的 SHA-256 與當日用量秒數，每天換新。
 

@@ -38,3 +38,18 @@ test('room authentication, live captions, history, QR and closure', {timeout:150
  assert.equal((await fetch(base+'/api/rooms/'+room.id,{method:'DELETE',headers:{Authorization:'Bearer '+room.hostToken}})).status,200);
  await viewer.next('closed');assert.equal((await fetch(base+'/api/qr?room='+room.id)).status,404);
 });
+
+test('a room keeps the whole meeting: joining gives the newest captions, the rest follows in pages', {timeout:15000},async t=>{
+ const {server,wss}=createApp();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{for(const client of wss.clients)client.terminate();await new Promise(resolve=>server.close(resolve));wss.close();});
+ const base='http://127.0.0.1:'+server.address().port,room=await (await fetch(base+'/api/rooms',{method:'POST'})).json();
+ const open=async credentials=>{const ws=new WebSocket(base.replace('http','ws'));const next=inbox(ws);await once(ws,'open');ws.send(JSON.stringify({type:'join',room:room.id,...credentials}));return {ws,next};};
+ const host=await open({role:'host',token:room.hostToken});await host.next('ready');
+ for(let i=0;i<450;i++)host.ws.send(JSON.stringify({type:'caption',text:'第'+i+'句',final:true}));
+ for(let i=0;i<450;i++)await host.next('final');
+ const viewer=await open({password:room.password});let page=await viewer.next('ready'),all=page.history;assert.equal(all.length,200);
+ while(page.more){viewer.ws.send(JSON.stringify({type:'history',before:all[0].id}));page=await viewer.next('history');all=[...page.entries,...all];}
+ assert.deepEqual(all.map(e=>e.text),Array.from({length:450},(_,i)=>'第'+i+'句'));
+ // Captions from the start of the meeting can still be fixed.
+ host.ws.send(JSON.stringify({type:'edit',id:all[3].id,text:'改過'}));assert.equal((await viewer.next('edit')).entry.text,'改過');
+});

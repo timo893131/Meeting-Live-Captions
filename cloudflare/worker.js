@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import QRCode from 'qrcode';
 import {cleanTranscript} from './transcript.js';
 import {parseVerseRefs, readVerses} from './verses.js';
+import {MAX_CHARS,MAX_LINES,historyPage} from '../history.js';
 
 const LIFETIME=12*60*60*1000;
 // Server-side speech recognition: Whisper large-v3-turbo on Workers AI (evaluated on the MEET test set).
@@ -129,13 +130,37 @@ export class CreateLimit extends DurableObject {
   async alarm(){await this.ctx.storage.deleteAll();await this.ctx.storage.deleteAlarm();}
 }
 
+// Captions are stored in blocks: a new caption rewrites one small block (one row written), and waking from
+// hibernation reads few rows even at the end of a long meeting.
+const BLOCK=50,blockKey=number=>'h:'+String(number).padStart(6,'0');
 export class CaptionRoom extends DurableObject {
   constructor(ctx,env) {
-    super(ctx,env);this.meta=null;this.history=[];this.authTimers=new Map();
+    super(ctx,env);this.meta=null;this.history=[];this.chars=0;this.first=0;this.authTimers=new Map();
     ctx.blockConcurrencyWhile(async()=>{
       this.meta=await ctx.storage.get('meta')||null;
-      this.history=await ctx.storage.get('history')||[];
+      for(const [key,entries] of await ctx.storage.list({prefix:'h:'})) {
+        if(!this.history.length)this.first=Number(key.slice(2));
+        this.history.push(...entries);
+      }
+      const old=await ctx.storage.get('history');  // a room opened before captions were stored in blocks
+      if(old&&!this.history.length) {
+        this.history=old;
+        for(let at=0;at<old.length;at+=BLOCK)await this.saveBlock(at);
+        await ctx.storage.delete('history');
+      }
+      this.chars=this.history.reduce((sum,entry)=>sum+entry.text.length,0);
     });
+  }
+  // this.history[0] is always the first entry of block number this.first.
+  saveBlock(index) {
+    const block=Math.floor(index/BLOCK);
+    return this.ctx.storage.put(blockKey(this.first+block),this.history.slice(block*BLOCK,(block+1)*BLOCK));
+  }
+  async trimHistory() {
+    while(this.history.length>BLOCK&&(this.history.length>MAX_LINES||this.chars>MAX_CHARS)) {
+      for(const entry of this.history.splice(0,BLOCK))this.chars-=entry.text.length;
+      await this.ctx.storage.delete(blockKey(this.first++));
+    }
   }
   attachment(ws){try{return ws.deserializeAttachment()||{};}catch{return {};}}
   sockets(){return this.ctx.getWebSockets().filter(ws=>this.attachment(ws).role);}
@@ -144,7 +169,7 @@ export class CaptionRoom extends DurableObject {
   async closeRoom(){
     this.broadcast({type:'closed'});for(const ws of this.ctx.getWebSockets())try{ws.close(1000);}catch{}
     for(const timer of this.authTimers.values())clearTimeout(timer);this.authTimers.clear();
-    this.meta=null;this.history=[];await this.ctx.storage.deleteAll();await this.ctx.storage.deleteAlarm();
+    this.meta=null;this.history=[];this.chars=0;this.first=0;await this.ctx.storage.deleteAll();await this.ctx.storage.deleteAlarm();
   }
   async fetch(request) {
     const url=new URL(request.url);
@@ -212,8 +237,15 @@ export class CaptionRoom extends DurableObject {
       if(role==='host')for(const old of this.sockets())if(this.attachment(old).role==='host') {old.serializeAttachment({role:null});old.close(1000,'房主重新連線');}
       clearTimeout(this.authTimers.get(ws));this.authTimers.delete(ws);
       ws.serializeAttachment({role,interim:'',count:0,until:Date.now()+60000});
-      ws.send(JSON.stringify({type:'ready',history:this.history,interim:this.host()?this.attachment(this.host()).interim||'':'',hostOnline:!!this.host()}));
+      const {entries,more}=historyPage(this.history);
+      ws.send(JSON.stringify({type:'ready',history:entries,more,interim:this.host()?this.attachment(this.host()).interim||'':'',hostOnline:!!this.host()}));
       this.broadcast({type:'presence',hostOnline:!!this.host()});return;
+    }
+    if(msg.type==='history') {  // anyone in the room: older captions, page by page
+      if(attached.until<Date.now()){attached.count=0;attached.until=Date.now()+60000;}
+      const allowed=typeof msg.before==='string'&&++attached.count<=(attached.role==='host'?600:120);ws.serializeAttachment(attached);
+      if(allowed)ws.send(JSON.stringify({type:'history',before:msg.before,...historyPage(this.history,msg.before)}));
+      return;
     }
     if(attached.role!=='host'||(msg.type!=='caption'&&msg.type!=='edit')||typeof msg.text!=='string'||msg.text.length>8000)return;
     if(attached.until<Date.now()){attached.count=0;attached.until=Date.now()+60000;}
@@ -223,10 +255,9 @@ export class CaptionRoom extends DurableObject {
       if(typeof msg.id!=='string'||!msg.text.trim())return;
       let entry;
       await this.ctx.blockConcurrencyWhile(async()=>{
-        entry=this.history.find(old=>old.id===msg.id);if(!entry)return;
-        entry.text=msg.text;
-        while(new TextEncoder().encode(JSON.stringify(this.history)).length>90000)this.history.shift();
-        await this.ctx.storage.put('history',this.history);
+        const index=this.history.findLastIndex(old=>old.id===msg.id);if(index<0)return;
+        entry=this.history[index];this.chars+=msg.text.length-entry.text.length;entry.text=msg.text;
+        await this.saveBlock(index);
       });
       if(entry)this.broadcast({type:'edit',entry});
       return;
@@ -235,9 +266,8 @@ export class CaptionRoom extends DurableObject {
       attached.interim='';ws.serializeAttachment(attached);
       const entry={id:randomHex(8),text:msg.text,time:Date.now()};
       await this.ctx.blockConcurrencyWhile(async()=>{
-        this.history.push(entry);this.history=this.history.slice(-200);
-        while(new TextEncoder().encode(JSON.stringify(this.history)).length>90000)this.history.shift();
-        await this.ctx.storage.put('history',this.history);
+        this.history.push(entry);this.chars+=entry.text.length;
+        await this.saveBlock(this.history.length-1);await this.trimHistory();
       });
       this.broadcast({type:'final',entry});
     }else{attached.interim=msg.text;ws.serializeAttachment(attached);this.broadcast({type:'interim',text:msg.text});}
