@@ -25,7 +25,7 @@ Cloudflare 官方目前提供 Workers Free 的 SQLite Durable Objects，但仍�
 
 1. 登入你的 Cloudflare 帳號，在 Workers & Pages 中建立 **Worker**，選擇從 GitHub 匯入專案。
 2. 授權存取 `timo893131/Meeting-Live-Captions`，選擇 `main`。
-3. 根目錄使用儲存庫根目錄；build command 使用 `npm run build:assets`，deploy command 使用 `npx wrangler deploy`，Node.js 版本使用 22 或更新版本。`build:assets` 會自動執行 `prepare:asr`，下載並核對瀏覽器辨識模型；下載或 SHA-256 檢查失敗時建置失敗，原有部署繼續運作。「第二次複查」的模型（`prepare-review.mjs`）尚未設定公開下載位置時會略過，網站不顯示該選項；設定後建置多下載約 823 MB。全站送出 COOP／COEP 標頭（多執行緒需要），頁面不可加入其他網域的資源。
+3. 根目錄使用儲存庫根目錄；build command 使用 `npm run build:assets`，deploy command 使用 `npx wrangler deploy`，Node.js 版本使用 22 或更新版本。`build:assets` 會自動執行 `prepare:asr`，下載並核對瀏覽器辨識模型；下載或 SHA-256 檢查失敗時建置失敗，原有部署繼續運作。「第二次複查」的模型（`prepare-review.mjs`）另下載約 823 MB，規則相同。全站送出 COOP／COEP 標頭（多執行緒需要），頁面不可加入其他網域的資源。
 4. Worker 名稱保持 `meeting-live-captions`，與 `wrangler.jsonc` 一致。若此名稱已被你帳號內另一專案使用，先變更設定檔名稱，避免覆蓋既有 Worker。
 5. 部署使用設定檔中的 SQLite Durable Object bindings 和 `v1`、`v2` migrations（v2 新增 `SpeechLimit`），不要改成 KV-backed Durable Objects。另有 R2 binding `SCRIPTURE`（私人 bucket `meeting-captions-scripture`，存恢復本經文給經文對齊用；部署前 bucket 必須已存在，用 `notebooks/upload_scripture.ipynb` 上傳，不開公開存取；`GET /api/verses` 只給該房間的房主、每次最多 300 節、不快取；Node 版沒有這個功能）。另有 Workers AI binding `AI`（Whisper 字幕）；免費方案每天 10,000 neurons，用完只會回錯誤、不計費，網頁會自動改用 Chrome 辨識。若帳號要求啟用功能，依後台的免費方案提示完成。
 6. 部署成功後，開啟 Cloudflare 提供的實際 `workers.dev` HTTPS 網址。網址由你的帳號決定，本文件不預先假設。

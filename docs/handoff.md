@@ -25,7 +25,7 @@
 - MEET 封存錄音已由使用者刪除；改用新聚會錄音，每場留一段作驗收，不據以調整。
 - 耐久：加速連續辨識 92 分鐘音訊無錯誤、記憶體無增長；未做實時 5 小時測試。
 
-## 第二引擎複查（2026-12-28 完成於分支，尚未部署）
+## 第二引擎複查（2026-12-28 完成）
 
 使用者認為逐詞替換太硬編碼、換口音就失效：**不再為一般聽錯新增固定替換詞**。改由第二個引擎 Fun-ASR-Nano-2512（Apache-2.0，內建語言模型）在房主瀏覽器重聽已完成的句子。
 
@@ -43,7 +43,7 @@
 
 瀏覽器實測（Chromium、4 核雲端容器、模擬麥克風即時播放、廣播房間）：連續 10 分鐘 47 句，46 句完成複查、沒有略過（最後一句在停止後 12 秒的觀察時間內未完成），33 句被改寫；替換延遲 5–20 秒（多為 8–15 秒），複查運算 0.72 倍即時，分頁行程記憶體 2.1–2.5 GB、沒有持續增長。
 
-模型檔：`scripts/export-review.py` 由官方 `FunAudioLLM/Fun-ASR-Nano-2512-hf`（revision 418ca82f…）轉出 `body.onnx`、`head.onnx`；`encoder.onnx` 取自 sherpa-onnx 社群轉檔（revision 6f16bd37…）。**下一步**：公開放置這 5 個檔案（Hugging Face），把固定網址填入 `prepare-review.mjs` 的 `SOURCE`，否則正式網站不會有這個選項。
+模型檔：`scripts/export-review.py` 由官方 `FunAudioLLM/Fun-ASR-Nano-2512-hf`（revision 418ca82f…）轉出 `body.onnx`、`head.onnx`；`encoder.onnx` 取自 sherpa-onnx 社群轉檔（revision 6f16bd37…）。已公開放在 Hugging Face `timo893131/fun-asr-nano-2512-onnx-int8-web`（固定 revision 寫在 `prepare-review.mjs`；刪除該模型庫會使建置失敗）。
 未測：使用者的電腦、會場麥克風、5 小時連續、WebGPU。
 
 ## 使用者與工作方式

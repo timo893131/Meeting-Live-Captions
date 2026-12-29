@@ -12,9 +12,8 @@ import path from 'node:path';
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OUT = path.join(ROOT, '.review-assets'), CACHE = path.join(ROOT, 'models/review-cache');
 const PART_BYTES = 20 * 1024 * 1024;
-// Pinned download address of the converted files. Empty until they are published: the site then has no second look,
-// unless the files are already in models/review-cache.
-const SOURCE = process.env.REVIEW_MODEL_SOURCE || '';
+// The converted files at a fixed revision.
+const SOURCE = 'https://huggingface.co/timo893131/fun-asr-nano-2512-onnx-int8-web/resolve/91fb05b918f64d450f0e1c18a249ee281b92aef1/';
 export const REVIEW_FILES = {
   'body.onnx': '928e19bafae79f7109fdcb6ec9edcb7bc74728cd254a62813c49469399aecd77',
   'encoder.onnx': 'f36dea2e30fbc33b5db1d7a7265cc976c5e5586c77b042d5adb1ad27c72db422',
@@ -31,11 +30,10 @@ async function hashFile(file) {
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
-/** Path of a checked model file, or null when it is neither here nor published. */
+/** Path of a checked model file. */
 async function modelFile(name) {
   const cached = path.join(CACHE, name), present = await stat(cached).catch(() => null);
   if (present && await hashFile(cached) === REVIEW_FILES[name]) return cached;
-  if (!SOURCE) return null;
   await mkdir(CACHE, {recursive: true});
   for (let attempt = 1; ; attempt++) {
     const partial = cached + '.partial';
@@ -53,7 +51,7 @@ async function modelFile(name) {
     }
   }
 }
-/** Folder with the assets, or null when the model is not available. */
+/** Folder with the assets. */
 export async function prepareReview() {
   const runtime = {}, hash = createHash('sha256').update(JSON.stringify([REVIEW_FILES, TABLE]));
   for (const name of RUNTIME) { runtime[name] = await readFile(path.join(ROOT, 'node_modules/onnxruntime-web/dist', name)); hash.update(runtime[name]); }
@@ -62,7 +60,7 @@ export async function prepareReview() {
     if (JSON.parse(await readFile(path.join(OUT, 'manifest.json'), 'utf8')).version === version) { await stat(folder); return OUT; }
   } catch {}
   const paths = {};
-  for (const name of Object.keys(REVIEW_FILES)) if (!(paths[name] = await modelFile(name))) return null;
+  for (const name of Object.keys(REVIEW_FILES)) paths[name] = await modelFile(name);
   await rm(OUT, {recursive: true, force: true}); await mkdir(folder, {recursive: true});
   for (const [name, data] of Object.entries(runtime)) await writeFile(path.join(folder, name), data);
   const manifest = {version, base: `/review/v/${version}/`, table: TABLE, files: []};
@@ -80,5 +78,5 @@ export async function prepareReview() {
   return OUT;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log('Review model:', await prepareReview() || 'not available (no published source and no files in models/review-cache)');
+  console.log('Review model:', await prepareReview());
 }

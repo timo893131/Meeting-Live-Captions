@@ -44,7 +44,7 @@ npm run dev
 
 正式啟動：`npm start`，預設 port 3000，可透過 `PORT` 調整。無資料庫、無需 API key。
 
-要使用「這台電腦」辨識，先執行一次 `npm run prepare:asr`：下載固定版本的模型（Hugging Face `FreedomX77/X-ASR-960ms-INT8`，第三方 int8 轉換）、核對 SHA-256，切成不超過 20 MB 的分段放到 `.asr-assets/`（不進 Git；下載快取在 `models/asr-cache/`）。沒有 `.asr-assets/` 時該選項停用。「第二次複查」另需 `npm run prepare:review`（輸出 `.review-assets/`；模型來源設定見 `scripts/prepare-review.mjs`），沒有時不顯示該選項。
+要使用「這台電腦」辨識，先執行一次 `npm run prepare:asr`：下載固定版本的模型（Hugging Face `FreedomX77/X-ASR-960ms-INT8`，第三方 int8 轉換）、核對 SHA-256，切成不超過 20 MB 的分段放到 `.asr-assets/`（不進 Git；下載快取在 `models/asr-cache/`）。沒有 `.asr-assets/` 時該選項停用。「第二次複查」另需 `npm run prepare:review`（從 Hugging Face 下載固定版本、核對 SHA-256，輸出 `.review-assets/`），沒有時不顯示該選項。
 
 ### 外部裝置與 QR Code
 
