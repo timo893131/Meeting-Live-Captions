@@ -1,7 +1,8 @@
 import {defaultGlossary, startingGlossary, parseGlossary, correctText} from '/glossary.js';
 import {addLearned, correctCaptionText, learnFromEdit, learnedOptions} from '/learn.js';
-import {DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/phonetic.js';
+import {BOOK_NAMES, DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/phonetic.js';
 import {parseOutline, correctionOptions, splitMessages} from '/outline.js';
+import {alignOutline, preparePhrases} from '/outline-align.js';
 import {preparePassages, alignCaption} from '/verse-align.js';
 import {BIBLE_BOOKS, CORE_TERMS, LIFE_STUDY_TERMS, BIBLE_NAMES} from '/church-terms.js';
 import {ALWAYS_CORRECTED, OTHER_SPELLINGS} from '/always-corrected.js';
@@ -328,11 +329,19 @@ function currentOutline() {
   const text = $('outline').value;
   return text.trim() && commonWords ? parseOutline(text, {common: commonWords, known: DEFAULT_TERMS}) : null;
 }
+// What the speaker reads from the outline is written as the outline has it (outline-align.js).
+let phrases = {outline: null, prepared: null};
+function outlinePhrases() {
+  const outline = pinyinReady() ? currentOutline() : null;
+  if (phrases.outline !== outline) phrases = {outline, prepared: outline && preparePhrases([outline.title, ...outline.points])};
+  return phrases.prepared;
+}
+const followOutline = text => $('phonetic').checked ? alignOutline(text, outlinePhrases()) : text;
 function captionCorrection() {
   void ensurePinyin();  // a failed download is tried again
   const value = $('glossary').value, outline = correctionOptions(currentOutline(), {nearSkip: NEAR_SKIP});
   const glossary = parseGlossary(value), learned = learnedOptions(glossary, {known: DEFAULT_TERMS, common: commonWords || undefined, nearSkip: NEAR_SKIP});
-  return {glossary, terms: [...DEFAULT_TERMS, ...outline.terms, ...parseTerms(value), ...learned.terms],
+  return {glossary, terms: [...DEFAULT_TERMS, ...BOOK_NAMES, ...outline.terms, ...parseTerms(value), ...learned.terms],
     options: {nearTerms: new Set([...(outline.nearTerms || []), ...learned.nearTerms])}};
 }
 // Verse alignment (M2): the host of a broadcast room fetches the outline's Recovery Version verses from the private
@@ -377,7 +386,7 @@ function alignVerses(text) {
   return aligned ? `${aligned.text}（${aligned.label}）` : text;
 }
 function correctCaption(text, correction) {
-  return correctCaptionText(text, {...correction, phonetic: $('phonetic').checked}).text;
+  return followOutline(correctCaptionText(text, {...correction, phonetic: $('phonetic').checked}).text);
 }
 
 // The host fixes a finished caption: every viewer's line changes too, and the corrected words are remembered.
@@ -615,7 +624,7 @@ function reviewCaption(samples, heard, corrected, shown, previous) {
     const correction = captionCorrection();
     const second = correctCaption(localAsr.traditional(result), correction);
     const terms = [...correction.terms, ...correction.glossary.map(pair => pair[1])];
-    const text = alignVerses(fuseCaptions(corrected, second, terms));
+    const text = alignVerses(followOutline(fuseCaptions(corrected, second, terms)));
     if (text !== shown) reviewed.push({from: shown, previous, text, time: Date.now()});
     applyReviews();
   });
