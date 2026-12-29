@@ -366,6 +366,7 @@ test('second look: a caption appears at once and is replaced for every viewer; a
   await expect(page.locator('#captions p')).toHaveCount(3);
   await page.evaluate(() => window.__final('是啊'));
   await expect(viewer.locator('#captions p')).toHaveText(['主我們感谢你，神的經綸。', '房主改過的句子', '是啊', '是的啊']);
+  await expect(page.locator('#reviewStatus')).toHaveText('複查進行中：已複查 3 句，改了 2 句。');
 });
 
 test('second look: a computer that cannot keep up switches it off and captions go on; small computers are not offered it', async t => {
