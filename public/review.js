@@ -135,6 +135,7 @@ export function createReviewer(manifest, {threads, onOff, makeWorker = () => new
     },
     watchLive(backlog) { liveBacklog = backlog; },
     get active() { return !off && ready?.done === true; },
+    get waitingLines() { return waiting.length + (running ? 1 : 0); },
     get waitingSeconds() { return waiting.reduce((sum, job) => sum + job.seconds, 0) + (running?.seconds || 0); },
     /** Lines that are not wanted any more (captions discarded). */
     clear() { waiting = []; if (running) running.done = () => {}; settle(); },

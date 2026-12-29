@@ -30,7 +30,7 @@ let localAsr = null, localManifest = null, local = null, preparing = null;
 const localSpeech = () => localManifest !== null && !isHandheld();
 const usingLocal = () => localSpeech() && $('engine').value === 'local';
 // Second look at finished captions by another recognizer on this computer (review.js), only when the host turns it on.
-let reviewManifest = null, reviewer = null, reviewed = [];
+let reviewManifest = null, reviewer = null, reviewed = [], reviewCount = {done: 0, changed: 0};
 const canReview = () => reviewManifest !== null && localSpeech() && reviewThreads() > 0;
 const usingReview = () => canReview() && usingLocal() && $('review').checked;
 // Audio-file test: the file plays into a Web Audio stream (not the speakers) whose track is recognized.
@@ -603,10 +603,15 @@ function startReviewer() {
 }
 function stopReviewer() { const old = reviewer; reviewer = null; reviewed = []; old?.close(); reviewStatus(''); }
 function reviewStatus(text) { $('reviewStatus').textContent = text; }
+function showReviewCount() {
+  const left = reviewer?.waitingLines;
+  if (reviewer?.active) reviewStatus(`複查進行中：已複查 ${reviewCount.done} 句，改了 ${reviewCount.changed} 句${left ? `，還有 ${left} 句等待` : ''}。`);
+}
 /** `shown` is the caption as sent, after the line `previous`; `corrected` the same words before a verse was recognized in them. */
 function reviewCaption(samples, heard, corrected, shown, previous) {
   if (!samples || !reviewer?.active || shown !== corrected) return;  // a line shown as scripture stays
   reviewer.add(samples, localAsr.simplified(heard), result => {
+    reviewCount.done++; setTimeout(showReviewCount);  // after the next line has been taken from the queue
     const correction = captionCorrection();
     const second = correctCaption(localAsr.traditional(result), correction);
     const terms = [...correction.terms, ...correction.glossary.map(pair => pair[1])];
@@ -614,6 +619,7 @@ function reviewCaption(samples, heard, corrected, shown, previous) {
     if (text !== shown) reviewed.push({from: shown, previous, text, time: Date.now()});
     applyReviews();
   });
+  showReviewCount();
 }
 /** A reviewed line replaces the caption it came from. A line the host has changed meanwhile no longer matches and stays. */
 function applyReviews() {
@@ -623,12 +629,13 @@ function applyReviews() {
     const entry = entries.slice(Math.max(after + 1, entries.length - 100)).find(line => line.id && line.text === item.from && !line.reviewed);
     if (!entry) return Date.now() - item.time < 120000;
     if (fixing?.id === entry.id) return true;  // being edited by the host right now
-    entry.reviewed = true; publishFix(entry.id, item.text);
+    entry.reviewed = true; publishFix(entry.id, item.text); reviewCount.changed++; showReviewCount();
     return false;
   });
 }
 function beginLocalSession(state) {
   if (usingReview()) startReviewer();
+  reviewCount = {done: 0, changed: 0};
   reviewer?.watchLive(() => local?.session?.backlog || 0);
   state.session = localAsr.begin({
     keepAudio: reviewer !== null,
