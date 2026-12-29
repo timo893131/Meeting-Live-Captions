@@ -8,13 +8,14 @@ import path from 'node:path';
 import {MAX_CHARS, MAX_LINES, historyPage} from './history.js';
 
 const ASR_ASSETS=path.join(path.dirname(fileURLToPath(import.meta.url)),'.asr-assets');
-export function createApp({asr=ASR_ASSETS}={}) {
+const REVIEW_ASSETS=path.join(path.dirname(fileURLToPath(import.meta.url)),'.review-assets');
+export function createApp({asr=ASR_ASSETS,review=REVIEW_ASSETS}={}) {
   const app = express();
   const server = createServer(app);
   const wss = new WebSocketServer({ server, maxPayload: 16384 });
   const rooms = new Map(), limits = new Map();
   app.disable('x-powered-by');
-  app.use((req,res,next) => { res.set('Referrer-Policy','no-referrer'); res.set('X-Content-Type-Options','nosniff'); res.set('Cache-Control','no-store'); next(); });
+  app.use((req,res,next) => { res.set('Referrer-Policy','no-referrer'); res.set('X-Content-Type-Options','nosniff'); res.set('Cache-Control','no-store'); res.set('Cross-Origin-Opener-Policy','same-origin'); res.set('Cross-Origin-Embedder-Policy','require-corp'); next(); });
   app.use(express.json({limit:'16kb'}));
   function limited(key, max) {
     const now = Date.now(), old = limits.get(key);
@@ -61,6 +62,7 @@ export function createApp({asr=ASR_ASSETS}={}) {
   app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'public')));
   // In-browser recognizer, present after `npm run prepare:asr`; without it the page offers the other engines.
   if(asr) app.use('/asr',express.static(asr,{dotfiles:'allow'}));
+  if(review) app.use('/review',express.static(review,{dotfiles:'allow'}));
   app.get('/glossary.js', (req,res) => res.sendFile(path.join(path.dirname(fileURLToPath(import.meta.url)),'glossary.js')));
   wss.on('connection',(ws,req) => {
     let joined=null, role=null;

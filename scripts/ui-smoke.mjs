@@ -6,7 +6,7 @@ import {createApp} from '../server.js';
 let browser, server, wss, base;
 before(async () => {
   // The recognizer on this computer (/asr) is stubbed where a test needs it.
-  const app = createApp({asr: null}); server = app.server; wss = app.wss;
+  const app = createApp({asr: null, review: null}); server = app.server; wss = app.wss;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   base = 'http://127.0.0.1:' + server.address().port;
   browser = await chromium.launch({headless: true, args: ['--autoplay-policy=no-user-gesture-required'], ...(process.env.CHROMIUM_PATH ? {executablePath: process.env.CHROMIUM_PATH} : {})});
@@ -171,7 +171,7 @@ async function localSite(context, {speed = 0.2, whisper = false} = {}) {
     await context.route('**/asr/v/test/' + file, route => route.fulfill({contentType: 'text/javascript',
       body: `export const Converter = () => text => ${JSON.stringify(pairs)}.reduce((t, [a, b]) => t.replaceAll(a, b), text);`}));
   }
-  await context.route('**/local-asr-worker.js', route => route.fulfill({contentType: 'text/javascript', body: `
+  await context.route('**/local-asr-worker.js', route => route.fulfill({contentType: 'text/javascript', headers: {'Cross-Origin-Embedder-Policy': 'require-corp'}, body: `
     let session = 0, heard = 0;
     const channel = new BroadcastChannel('asr-test');
     channel.onmessage = ({data}) => { if (data === 'crash') postMessage({type: 'error', message: 'test'}); else postMessage({...data, session}); };
@@ -324,6 +324,62 @@ test('an audio file recognized on this computer is corrected like live speech', 
   await page.evaluate(() => { const done = setInterval(() => { if (/收音中/.test(document.getElementById('micStatus').textContent)) { clearInterval(done); window.__asr({type: 'final', text: '諾亞在創世紀'}); } }, 1); });
   await page.locator('#testAudio').setInputFiles({name: 'test.wav', mimeType: 'audio/wav', buffer: silentWav(4)});
   await expect(page.locator('#captions p').first()).toHaveText('挪亞在創世記');
+});
+
+// The second recognizer is a 823 MB download: a stand-in answers with prepared texts, or stays silent (a slow computer).
+async function reviewSite(context, answers, cores = 8) {  // answers: draft (the stand-in converter leaves 們) → second text
+  await localSite(context);
+  await context.route('**/review/manifest.json', route => route.fulfill({json: {version: 'test', base: '/review/v/test/', files: []}}));
+  await context.route('**/second-asr-worker.js', route => route.fulfill({contentType: 'text/javascript', headers: {'Cross-Origin-Embedder-Policy': 'require-corp'}, body: `
+    const answers = ${JSON.stringify(answers)};
+    onmessage = ({data}) => {
+      if (data.type === 'load') postMessage({type: 'ready'});
+      else if (answers[data.draft]) setTimeout(() => postMessage({type: 'result', id: data.id, text: answers[data.draft]}), 300);
+    };`}));
+  await context.addInitScript(count => {
+    Object.defineProperty(navigator, 'hardwareConcurrency', {value: count}); Object.defineProperty(navigator, 'deviceMemory', {value: 8});
+    window.__final = (text, seconds = 5) => window.__asr({type: 'final', text, samples: new Float32Array(16000 * seconds)});
+  }, cores);
+}
+async function startReviewed(page) {
+  await page.locator('#settings > summary').click();
+  await page.locator('#review').check();
+  await expect(page.locator('#reviewStatus')).toContainText('複查進行中');
+  await page.locator('#start').click(); await expect(page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+}
+
+test('second look: a caption appears at once and is replaced for every viewer; a line fixed by the host stays', async t => {
+  const {context, page} = await fixture(t, context => reviewSite(context, {'祝我們感谢你，神的經綸。': '主我们感谢你神的金輪', '第二句話是這樣': '第二句画是這樣啊', '是啊': '是的啊'}));
+  await hostRoom(page); await startReviewed(page);
+  await page.locator('#copyLink').click();
+  const viewer = await context.newPage(); await viewer.goto(await page.evaluate(() => window.__copied));
+  await expect(viewer.locator('#status')).toHaveText('房間已連線');
+  await page.evaluate(() => window.__final('祝我们感谢你，神的經綸。'));
+  await expect(viewer.locator('#captions p').first()).toContainText('祝我們');
+  await expect(viewer.locator('#captions p').first()).toHaveText('主我們感谢你，神的經綸。');  // the church term and the punctuation stay
+  await page.evaluate(() => window.__final('第二句話是這樣'));
+  await expect(viewer.locator('#captions p').nth(1)).toHaveText('第二句話是這樣');
+  await page.evaluate(() => { const id = document.querySelectorAll('#captions p')[1].dataset.id; window.__socket.send(JSON.stringify({type: 'edit', id, text: '房主改過的句子'})); });
+  await page.waitForTimeout(700);
+  await expect(viewer.locator('#captions p')).toHaveText(['主我們感谢你，神的經綸。', '房主改過的句子']);
+  await page.evaluate(() => window.__final('是啊', 0.1));  // too short to review
+  await expect(page.locator('#captions p')).toHaveCount(3);
+  await page.evaluate(() => window.__final('是啊'));
+  await expect(viewer.locator('#captions p')).toHaveText(['主我們感谢你，神的經綸。', '房主改過的句子', '是啊', '是的啊']);
+});
+
+test('second look: a computer that cannot keep up switches it off and captions go on; small computers are not offered it', async t => {
+  const {page} = await fixture(t, context => reviewSite(context, {}));
+  await startReviewed(page);
+  await page.evaluate(() => { for (let i = 0; i < 12; i++) window.__final('第' + i + '句', 14); });
+  await expect(page.locator('#reviewStatus')).toContainText('複查已自動關閉');
+  await expect(page.locator('#review')).not.toBeChecked();
+  await page.evaluate(() => window.__final('後面照常'));
+  await expect(page.locator('#captions p')).toHaveCount(13);
+  await expect(page.locator('#micStatus')).toHaveText('收音中・這台電腦');
+  const small = await fixture(t, context => reviewSite(context, {}, 2));
+  await small.page.locator('#settings > summary').click();
+  await expect(small.page.locator('#engine')).toHaveValue('local'); await expect(small.page.locator('#review')).toBeHidden();
 });
 
 test('fixing an everyday word is not remembered unless chosen; cancel and an empty line change nothing', async t => {

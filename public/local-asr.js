@@ -47,7 +47,7 @@ export function createLocalAsr(manifest) {
       if (!current) return;
       if (data.type === 'ack') current.pending -= data.samples;
       else if (data.type === 'partial') current.onPartial?.(converters.traditional(tidyText(data.text)));
-      else if (data.type === 'final') { const text = converters.traditional(tidyText(data.text)); if (text) current.onFinal?.(text); }
+      else if (data.type === 'final') { const text = converters.traditional(tidyText(data.text)); if (text) current.onFinal?.(text, data.samples || null); }
       else if (data.type === 'flushed') { sessions.delete(current.id); current.finished(); }
     };
   }
@@ -66,10 +66,10 @@ export function createLocalAsr(manifest) {
       worker.postMessage({type: 'load', id, manifest, hotwords: hotwordList(terms, converters.simplified), hotwordsScore: HOTWORDS_SCORE});
     });
   }
-  /** One listening session. push(16 kHz samples); finish() returns after the last words; cancel() drops them. */
-  function begin({onPartial, onFinal, onError}) {
+  /** One listening session. With keepAudio, onFinal(text, samples) also gets the caption's sound. push(16 kHz samples); finish() returns after the last words; cancel() drops them. */
+  function begin({onPartial, onFinal, onError, keepAudio = false}) {
     const session = {id: ++nextSession, pending: 0, onPartial, onFinal, onError, finished() {}};
-    sessions.set(session.id, session); worker.postMessage({type: 'begin', session: session.id});
+    sessions.set(session.id, session); worker.postMessage({type: 'begin', session: session.id, keepAudio});
     return {
       push(samples) { if (!sessions.has(session.id)) return; session.pending += samples.length; worker.postMessage({type: 'audio', session: session.id, samples}); },
       get backlog() { return session.pending / RATE; },
@@ -80,5 +80,5 @@ export function createLocalAsr(manifest) {
       cancel() { if (!sessions.delete(session.id)) return; session.finished(); worker?.postMessage({type: 'cancel', session: session.id}); }
     };
   }
-  return {load, begin, get speed() { return speed; }, close() { lose('closed'); }};
+  return {load, begin, traditional: text => converters.traditional(tidyText(text)), simplified: text => converters.simplified(text), get speed() { return speed; }, close() { lose('closed'); }};
 }
