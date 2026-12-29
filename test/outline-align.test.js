@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as pinyin from '../public/pinyin-zh.js';
-import {loadPinyin} from '../public/phonetic.js';
+import {BOOK_NAMES, DEFAULT_TERMS, loadPinyin, phoneticCorrect} from '../public/phonetic.js';
 import {alignOutline, preparePhrases} from '../public/outline-align.js';
 
 loadPinyin(pinyin);
@@ -22,4 +22,9 @@ test('no outline or no text changes nothing', () => {
   assert.equal(alignOutline('享受神一切的瑣事', null), '享受神一切的瑣事');
   assert.equal(alignOutline('享受神一切的瑣事', preparePhrases([''])), '享受神一切的瑣事');
   assert.equal(alignOutline('', outline), '');
+});
+test('the names books are called after are corrected like the books', () => {
+  for (const name of ['但以理', '以西結', '以賽亞', '約書亞']) assert.ok(BOOK_NAMES.includes(name), name);
+  assert.ok(!BOOK_NAMES.some(name => /[書記壹貳參]$/.test(name)));
+  assert.equal(phoneticCorrect('挪亞但以裡和約伯，挪亞但以黎', [...DEFAULT_TERMS, ...BOOK_NAMES]).text, '挪亞但以理和約伯，挪亞但以理');
 });

@@ -1,6 +1,6 @@
 import {defaultGlossary, startingGlossary, parseGlossary, correctText} from '/glossary.js';
 import {addLearned, correctCaptionText, learnFromEdit, learnedOptions} from '/learn.js';
-import {DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/phonetic.js';
+import {BOOK_NAMES, DEFAULT_TERMS, NEAR_SKIP, loadPinyin, parseTerms, pinyinReady} from '/phonetic.js';
 import {parseOutline, correctionOptions, splitMessages} from '/outline.js';
 import {alignOutline, preparePhrases} from '/outline-align.js';
 import {preparePassages, alignCaption} from '/verse-align.js';
@@ -341,7 +341,7 @@ function captionCorrection() {
   void ensurePinyin();  // a failed download is tried again
   const value = $('glossary').value, outline = correctionOptions(currentOutline(), {nearSkip: NEAR_SKIP});
   const glossary = parseGlossary(value), learned = learnedOptions(glossary, {known: DEFAULT_TERMS, common: commonWords || undefined, nearSkip: NEAR_SKIP});
-  return {glossary, terms: [...DEFAULT_TERMS, ...outline.terms, ...parseTerms(value), ...learned.terms],
+  return {glossary, terms: [...DEFAULT_TERMS, ...BOOK_NAMES, ...outline.terms, ...parseTerms(value), ...learned.terms],
     options: {nearTerms: new Set([...(outline.nearTerms || []), ...learned.nearTerms])}};
 }
 // Verse alignment (M2): the host of a broadcast room fetches the outline's Recovery Version verses from the private

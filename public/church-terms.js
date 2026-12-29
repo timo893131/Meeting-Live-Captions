@@ -24,4 +24,7 @@ export {BIBLE_NAMES};
 // Books + core church terms (the set evaluated first); DEFAULT_TERMS also includes Bible person/place names.
 export const CORE_DEFAULT_TERMS = [...new Set([...BIBLE_BOOKS, ...CORE_TERMS, ...LIFE_STUDY_TERMS])];
 export const DEFAULT_TERMS = [...new Set([...CORE_DEFAULT_TERMS, ...BIBLE_NAMES])];
-
+// The person or place a book is named after (但以理書 → 但以理): spoken far more often than the book itself. Only for
+// correcting captions, not a recognizer hint. Two-char names are too close to everyday words (提多, 路加).
+export const BOOK_NAMES = [...new Set(BIBLE_BOOKS.map(book => book.replace(/(前書|後書|[壹貳參]書|福音|記[上下]|[書記])$/, '')))]
+  .filter(name => Array.from(name).length >= 3 && !BIBLE_BOOKS.includes(name) && !DEFAULT_TERMS.includes(name));

@@ -8,8 +8,8 @@
 // (e.g. 以服所書 → 以弗所書, 生命毒精 → 生命讀經, 詔會 → 召會). Exact occurrences of any term are protected,
 // longer terms win, and replaced text is never processed again.
 
-import {DEFAULT_TERMS, CORE_DEFAULT_TERMS, BIBLE_NAMES} from './church-terms.js';
-export {DEFAULT_TERMS, CORE_DEFAULT_TERMS, BIBLE_NAMES};
+import {DEFAULT_TERMS, CORE_DEFAULT_TERMS, BIBLE_NAMES, BOOK_NAMES} from './church-terms.js';
+export {DEFAULT_TERMS, CORE_DEFAULT_TERMS, BIBLE_NAMES, BOOK_NAMES};
 
 const MIN_LENGTH = 2;
 // Real words that a near-sound match would break but the word list lacks (only the near option uses them).
