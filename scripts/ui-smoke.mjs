@@ -445,6 +445,8 @@ test('this meeting\'s outline corrects captions, stays in the host browser and i
   await start(page);
   await page.evaluate(() => window.__speech.emit('亞伯拉罕生以沙'));  // near sound: only with this outline
   await expect(page.locator('#captions')).toContainText('亞伯拉罕生以撒');
+  await page.evaluate(() => window.__speech.emit('以撒是應許之指'));  // a phrase of the outline read aloud
+  await expect(page.locator('#captions')).toContainText('以撒是應許之子');
   expect(await page.evaluate(() => window.__sent.join('\n'))).not.toContain('門徒與基督徒');
   await page.reload();
   await page.locator('#settings > summary').click();
